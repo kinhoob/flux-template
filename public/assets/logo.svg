@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Logo provisório do template. Substitua este arquivo pelo logo do restaurante (logo.svg, logo.png ou ajuste o caminho em public/brand.mjs). -->
+  <circle cx="256" cy="256" r="246" fill="#131211"/>
+  <circle cx="256" cy="256" r="246" fill="none" stroke="#f4f1e9" stroke-width="10"/>
+  <circle cx="256" cy="256" r="212" fill="none" stroke="#e0a23f" stroke-width="4" stroke-dasharray="2 14" stroke-linecap="round"/>
+  <g fill="none" stroke="#f4f1e9" stroke-width="16" stroke-linecap="round">
+    <path d="M136 292a120 120 0 0 1 240 0z" fill="#e0a23f" stroke="none"/>
+    <line x1="112" y1="292" x2="400" y2="292"/>
+    <line x1="150" y1="330" x2="362" y2="330"/>
+  </g>
+  <circle cx="256" cy="158" r="12" fill="#f4f1e9"/>
+</svg>
