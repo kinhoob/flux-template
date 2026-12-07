@@ -80,6 +80,7 @@ export function createOperations({escape,brl,button,opt,field,dateLabel,channels
       const receipt = data.receipts.find(r=>r.order_id===order.id);
       const ticket = button('Imprimir ticket','order-print','data-id="'+order.id+'"','outline mini');
       return '<div class="row flux-order-actions">'+ticket+
+        (order.origin==='whatsapp'?'<span class="pill" title="Pedido criado pelo atendente de WhatsApp">via WhatsApp</span>':'')+
         (order.rating?'<span class="pill" title="Avaliação do cliente">★ '+order.rating+'</span>':'')+
         (receipt?'<span class="pill">Pago · '+paymentNames[receipt.method]+'</span>':
           order.status==='cancelled'?'':button('Registrar pagamento','order-payment','data-id="'+order.id+'"','outline mini'))+
