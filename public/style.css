@@ -168,11 +168,11 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .admin-page .top nav{font-size:.85rem}
 .admin-page footer{background:#201611;color:#ddc6ad;border-color:#3e3027}
 .admin-page .admin-hero{border-bottom:1px solid #ddc4a4;background:radial-gradient(ellipse at 83% 60%,#ffd29d 0,transparent 38%),#f4e1c5}
-.admin-page .admin-hero-inner{padding-block:1.15rem;min-height:150px}
-.admin-page .admin-hero h1{font-size:clamp(2.7rem,5.3vw,5rem)}
-.admin-page .admin-hero img{width:clamp(74px,15vw,130px)}
-.admin-page .admin-hero .eyebrow{font-size:.76rem;letter-spacing:.13em;margin-bottom:.35rem}
-.admin-page .admin-hero .row{gap:.5rem;margin-top:.8rem}
+.admin-page .admin-hero-inner{padding-block:.8rem;min-height:0}
+.admin-page .admin-hero h1{font-size:clamp(1.5rem,2.6vw,2.05rem)}
+.admin-page .admin-hero img{width:52px}
+.admin-page .admin-hero .eyebrow{font-size:.76rem;letter-spacing:.13em;margin-bottom:.2rem}
+.admin-page .admin-hero .row{gap:.5rem;margin-top:.45rem}
 .admin-page .admin-hero .button{padding:.44rem .7rem}
 .admin-page .admin-hero [data-action="sound"][aria-pressed="true"]{background:#214a35;color:#f7fff9;border-color:#214a35}
 .admin-layout{display:grid;grid-template-columns:clamp(158px,18vw,215px) minmax(0,1fr);gap:clamp(1.1rem,3vw,2.4rem);align-items:start;min-height:56vh}
@@ -224,10 +224,15 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
   .admin-page .top{height:auto;min-height:56px;flex-wrap:nowrap}
   .admin-page .top nav{width:auto;gap:.8rem}
   .admin-layout{grid-template-columns:minmax(0,1fr);gap:1rem}
-  .admin-nav{position:static;display:flex;flex-wrap:wrap;gap:.28rem;padding:.5rem}
+  .admin-nav{position:sticky;top:64px;z-index:6;display:flex;flex-wrap:nowrap;gap:.28rem;padding:.5rem;overflow-x:auto}
   .admin-nav-group{display:contents}
   .admin-nav-group p{display:none}
-  .admin-nav .button{font-size:.85rem;padding:.42rem .55rem}
+  .admin-nav .button{font-size:.85rem;padding:.42rem .55rem;white-space:nowrap}
+  .admin-page .admin-hero .row{flex-wrap:nowrap;overflow-x:auto}
+  .admin-page .admin-hero .button{font-size:.78rem;padding:.4rem .55rem;white-space:nowrap}
+  .admin-stages{display:flex;overflow-x:auto;gap:.4rem;padding-bottom:.15rem}
+  .admin-stages button{flex:0 0 auto;display:flex;align-items:center;gap:.3rem;padding:.5rem .6rem}
+  .admin-stages strong{grid-column:auto;font-size:1.05rem}
 }
 @media(max-width:460px){.admin-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-page .admin-hero .button{font-size:.82rem}}
 .admin-content .admin-nav .button{border-color:transparent;color:#faead3}.admin-content .admin-nav .button:hover{color:#faead3;background:#4a3226}.admin-content .admin-nav .button[aria-pressed=true]{background:#ff9a4a;color:#25160d}
@@ -253,6 +258,20 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .kds-notes{font-size:.85rem;background:#fff3d6;border-radius:6px;padding:.3rem .5rem;margin:0}
 .kds-empty{color:#8a7965;font-size:.9rem;text-align:center;padding:1rem 0}
 .kds-advance{justify-self:start}
+/* Kanban de pedidos */
+.order-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:.8rem;align-items:start}
+.order-col{background:#f3e9db;border:1px solid #e2d4c4;border-radius:12px;padding:.7rem;display:grid;gap:.55rem;align-content:start;min-height:110px;min-width:0}
+.order-col>h3{margin:0;font-size:.95rem;font-weight:800;color:#322116;display:flex;justify-content:space-between;align-items:center}
+.order-col .admin-order{padding:.7rem .75rem}
+.order-col .kds-empty{padding:.6rem 0}
+.order-board .admin-order-items{font-size:.85rem;padding:.3rem .55rem;margin:0}
+.order-board .item-photo{width:30px;height:30px}
+.admin-order-details{font-size:.88rem}
+.admin-order-details summary{cursor:pointer;font-size:.84rem;font-weight:800;color:#7a360e}
+.admin-order-details[open] summary{margin-bottom:.35rem}
+.admin-order-details p{margin:.22rem 0;font-size:.86rem}
+@media(max-width:640px){.order-board{grid-template-columns:repeat(2,minmax(0,1fr))}.order-col.empty{display:none}}
+@media(max-width:430px){.order-board{grid-template-columns:1fr}}
 /* Mesas */
 .table-legend{gap:1.1rem;flex-wrap:wrap;font-size:.85rem;margin-bottom:.9rem}
 .table-legend span{display:flex;align-items:center;gap:.4rem}
@@ -315,19 +334,9 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .table-legend{color:#5c4d3c}
 .table-card .table-dot{border:1px solid #0002}
 
-/* Navegação com ícones: texto aparece no hover ou foco de teclado */
+/* Navegação lateral com ícones e textos sempre visíveis */
 .nav-icon{width:20px;height:20px;flex:none}
 .admin-nav .button{display:flex;align-items:center;gap:.6rem}
-@media (min-width:900px){
-  .admin-layout{grid-template-columns:auto minmax(0,1fr)}
-  .admin-nav{width:64px;overflow:hidden;transition:width .18s ease}
-  .admin-nav:hover,.admin-nav:focus-within{width:216px}
-  .admin-nav .button{white-space:nowrap}
-  .admin-nav .nav-label{opacity:0;max-width:0;overflow:hidden;transition:opacity .12s ease,max-width .18s ease}
-  .admin-nav:hover .nav-label,.admin-nav:focus-within .nav-label{opacity:1;max-width:150px}
-  .admin-nav-group p{opacity:0;height:0;margin:0;overflow:hidden;transition:opacity .15s ease}
-  .admin-nav:hover .admin-nav-group p,.admin-nav:focus-within .admin-nav-group p{opacity:1;height:auto;margin:.2rem .6rem}
-}
 
 /* Catálogo central */
 .catalog-cell form.row{display:grid;grid-template-columns:1.6fr 1fr 1.8fr .7fr auto auto auto;gap:.5rem;align-items:center;width:100%;margin:0}
