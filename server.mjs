@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('.', import.meta.url));
 const config = key => process.env['FLUX_'+key];
 const hosted = process.env.VERCEL === '1';
 const databaseUrl = config('DATABASE_URL') || process.env.TURSO_DATABASE_URL;
-const authToken = config('AUTH_TOKEN') || process.env.TURSO_AUTH_TOKEN;
+const authToken = config('AUTH_TOKEN') || process.env.TURSO_AUTH_TOKEN || process.env.TURSO_DATABASE_AUTH_TOKEN;
 const pgMode = !!databaseUrl && /^postgres(ql)?:/i.test(databaseUrl);
 if (hosted && !databaseUrl) throw Error('Conecte um banco de dados ao projeto (Turso ou Postgres).');
 if (databaseUrl && !pgMode && !authToken) throw Error('Defina o token de acesso do banco Turso.');
