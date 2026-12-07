@@ -18,7 +18,7 @@ const channels = {waiter:'Garçom',table:'QR da mesa',delivery:'Delivery'};
 if (flux) { statuses.cancelled = 'Cancelado'; channels.counter = 'Balcão'; }
 const state = {unit:Number(params.get('unit')) || 0,mode:subpage==='delivery' || params.get('modo')==='delivery' ? 'delivery' : 'salon',category:'',cart:new Map(),tab:'Pedidos'};
 const unitPath = (unit,page='') => '/unidades/'+unit.slug+(page?'/'+page:'');
-const staffPath = (action='') => 'staff'+(action?'/'+action:'')+(slug?'?slug='+encodeURIComponent(slug):'');
+const staffPath = (action='') => 'staff'+(action?'/'+action:'')+'?'+(slug?'slug='+encodeURIComponent(slug):'');
 const money = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
 const brl = cents => money.format(cents/100);
 const orderDate = new Intl.DateTimeFormat('pt-BR',{timeZone:brand.timezone,dateStyle:'short',timeStyle:'short'});
@@ -46,6 +46,10 @@ function staffView() {
   if (inventoryPanel) panels.refreshInventory(inventoryPanel,data).catch(error=>{ inventoryPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
   const analyticsPanel = document.querySelector('#analytics-panel');
   if (analyticsPanel) panels.refreshAnalytics(analyticsPanel).catch(error=>{ analyticsPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
+  const matrixPanel = document.querySelector('#matrix-panel');
+  if (matrixPanel) panels.refreshMatrix(matrixPanel).catch(error=>{ matrixPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
+  const catalogPanel = document.querySelector('#catalog-panel');
+  if (catalogPanel) panels.refreshCatalog(catalogPanel).catch(error=>{ catalogPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
 }
 const heading = (tag,title) => '<div><div class="eyebrow">'+escape(tag)+'</div><h2>'+escape(title)+'</h2></div>';
 const tracking = {orders:[],selected:null,controller:null};
@@ -445,7 +449,11 @@ async function readImage(file) {
   });
 }
 function staffContent() {
-  if (!data.unit) return '<div class="stack">'+unitCards(data.units,true)+(data.manager?'<div class="stack compact"><h3>Nova unidade</h3>'+unitForm()+'</div>':'')+'</div>';
+  if (!data.unit) {
+    if (state.tab==='Matriz') return panels.matrix();
+    if (state.tab==='Catálogo') return panels.catalog();
+    return '<div class="stack">'+unitCards(data.units,true)+(data.manager?'<div class="stack compact"><h3>Nova unidade</h3>'+unitForm()+'</div>':'')+'</div>';
+  }
   if (state.tab==='Configurações') return '<div class="compact">'+unitForm(data.unit)+
     (flux?'<form class="panel" data-form="panel"><h3>Painel e salão</h3>'+
     field('Meta de fila/preparo no KDS (min)','kdsTarget',data.panel?.kdsTarget ?? 20,'type="number" min="5" max="180" required')+
@@ -499,12 +507,38 @@ const staffSections = {
   Caixa:['Caixa','Abertura, sangria, suprimento e fechamento do turno.'],
   Estoque:['Estoque e CMV','Ingredientes, ficha técnica dos pratos e custo por venda.'],
   Análise:['Análise de vendas','Indicadores do período, tempos da operação e ranking de produtos.'],
-  Configurações:['Configurações','Edite endereço, horário, canais de atendimento e taxa de entrega.']
+  Configurações:['Configurações','Edite endereço, horário, canais de atendimento e taxa de entrega.'],
+  Unidades:['Unidades da rede','Todas as lojas, com acesso rápido ao painel de cada uma.'],
+  Matriz:['Visão matriz','Faturamento, CMV e análise consolidada de todas as unidades.'],
+  Catálogo:['Catálogo central','Edite uma vez e replique para todas as unidades.']
 };
+const navIcons = {
+  Pedidos:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  Delivery:'<circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/><path d="M6 17h6l3-8h4M13 5h3l2 4"/>',
+  Balcão:'<path d="M4 10h16v3a8 8 0 0 1-16 0z"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+  PDV:'<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/>',
+  KDS:'<rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="10" rx="1"/><rect x="17" y="4" width="5" height="13" rx="1"/>',
+  Mesas:'<rect x="3" y="7" width="18" height="4" rx="1"/><path d="M5 11v8M19 11v8M9 19h6"/>',
+  Cardápio:'<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h6M9 13h6"/>',
+  Promoções:'<path d="M3 12l9-9h9v9l-9 9z"/><circle cx="16.5" cy="7.5" r="1.5"/>',
+  Caixa:'<rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3"/><path d="M6 7V5h12v2"/>',
+  Estoque:'<path d="M3 8l9-5 9 5v9l-9 5-9-5z"/><path d="M3 8l9 5 9-5M12 13v9"/>',
+  Análise:'<path d="M4 20V10M10 20V4M16 20v-8"/><path d="M2 20h20"/>',
+  Faturamento:'<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M5.5 9.5v.01M18.5 14.5v.01"/>',
+  Configurações:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
+  Garçom:'<path d="M4 17h16M6 17a6 6 0 0 1 12 0M12 11V9M10 9h4"/>',
+  Unidades:'<path d="M4 21V8l5-4 5 4v13M14 12h6v9M2 21h20"/><path d="M7 12h.01M7 16h.01"/>',
+  Matriz:'<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
+  Catálogo:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'
+};
+const navIcon = tab => '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(navIcons[tab]||'')+'</svg>';
 function staffNavigation(groups) {
   return '<nav class="admin-nav" aria-label="Funções da unidade">'+groups.map(([label,tabs])=>
-    '<div class="admin-nav-group"><p>'+label+'</p>'+tabs.map(tab=>button(tab==='Garçom'?'Lançar pedido':flux && tab==='Pedidos'?'Pedidos das mesas':tab,'tab',
-      'data-tab="'+tab+'" aria-pressed="'+(tab===state.tab)+'"','outline')).join('')+'</div>').join('')+'</nav>';
+    '<div class="admin-nav-group"><p>'+label+'</p>'+tabs.map(tab=>{
+      const name = tab==='Garçom'?'Lançar pedido':flux && tab==='Pedidos'?'Pedidos das mesas':tab;
+      return '<button type="button" class="button outline" data-action="tab" data-tab="'+tab+'" aria-pressed="'+(tab===state.tab)+'" title="'+attr(name)+'">'+
+        navIcon(tab)+'<span class="nav-label">'+escape(name)+'</span></button>';
+    }).join('')+'</div>').join('')+'</nav>';
 }
 function staffPage() {
   const [title,description] = staffSections[state.tab];
@@ -530,25 +564,33 @@ async function refreshStaff(soft=false) {
     if (map && !modal.open && !map.contains(document.activeElement)) map.outerHTML = panels.tableMap(data);
     return;
   }
-  const groups = data.unit ? [
+  const feats = new Set(data.features||[]);
+  const tabFeature = {KDS:'kds',Mesas:'mesas',Caixa:'caixa',Faturamento:'caixa',Estoque:'estoque','Análise':'analise','Promoções':'promocoes'};
+  const operatorTabs = new Set(['Pedidos','Delivery','Balcão','PDV','KDS','Mesas']);
+  let groups = data.unit ? [
     ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV','KDS']:[]),...(data.unit.salon?(flux?['Mesas']:['Garçom','Mesas']):[])]],
     ['Loja',['Cardápio','Promoções']],
     ['Gestão',[...(flux?['Caixa','Estoque','Análise']:[]),'Faturamento','Configurações']]
-  ] : [];
+  ] : [['Rede',['Unidades',...(feats.has('matriz')?['Matriz']:[]),...(feats.has('catalogo')?['Catálogo']:[])]]];
+  groups = groups.map(([label,items])=>[label,items.filter(tab=>{
+    if (data.role==='operador' && !operatorTabs.has(tab)) return false;
+    const need = tabFeature[tab];
+    return !need || feats.has(need);
+  })]).filter(([,items])=>items.length);
   const tabs = groups.flatMap(([,items])=>items);
-  if (data.unit && !tabs.includes(state.tab)) state.tab = 'Pedidos';
+  if (!tabs.includes(state.tab)) state.tab = data.unit?'Pedidos':'Unidades';
   const actions = (data.unit?'<a class="button outline mini" href="'+unitPath(data.unit,data.unit.salon?'cardapio':'delivery')+'">Ver página pública</a>':'')+
     (data.unit?button(soundEnabled?'Desativar alerta sonoro':'Ativar alerta sonoro','sound','aria-pressed="'+soundEnabled+'"','outline mini'):'')+
     button('Sair','logout','','outline mini');
   main.innerHTML = staffHero(data.unit?'Painel da unidade':'Administração',data.unit?.name || 'Painéis das unidades',actions)+
-    '<div class="section admin-content'+(data.unit?' admin-layout':'')+'">'+staffNavigation(groups)+
-    '<section id="staff-content" class="admin-workspace">'+(data.unit?staffPage():staffContent())+'</section></div>';
+    '<div class="section admin-content'+(groups.length?' admin-layout':'')+'">'+staffNavigation(groups)+
+    '<section id="staff-content" class="admin-workspace">'+staffPage()+'</section></div>';
 }
 async function login() {
   const [{units},{demoAccess}] = await Promise.all([api('units'),api('session-info')]);
   const unit = units.find(u=>u.slug===slug);
   main.innerHTML = staffHero('Acesso da equipe',unit?.name || 'Painéis das unidades')+'<section class="section admin-content'+(porto?' porto-login':'')+'">'+
-    (!slug?'<div class="stack">'+unitCards(units,true)+'<h3>Acesso da rede</h3>':'')+
+    (!slug?'<div class="stack">'+unitCards(units,true)+'<h3>Acesso da rede</h3><p class="subtle">Sem unidade selecionada, a senha é a da matriz (dono), que enxerga todas as lojas.</p>':'')+
     '<form class="panel compact" data-form="login">'+'<img class="admin-login-logo" src="'+attr(brand.logo)+'" alt="'+attr(brand.name)+'">'+field('Senha','password','','required type="password" autocomplete="current-password"')+
     '<div class="row"><button class="button">Entrar</button>'+(demoAccess?button('Entrar na demonstração','demo','','outline'):'')+'</div><p class="error" role="alert"></p></form>'+
     (!slug?'</div>':'')+'</section>';
@@ -723,6 +765,11 @@ document.addEventListener('click',async event=>{
       form.elements.lines.value = '[]';
       renderRecipeLines(form);
     }
+    if (flux && action==='matrix-period') {
+      panels.setMatrixDays(Number(target.dataset.days));
+      document.querySelectorAll('[data-action="matrix-period"]').forEach(b=>b.setAttribute('aria-pressed',String(b===target)));
+      panels.refreshMatrix(document.querySelector('#matrix-panel')).catch(error=>notice(error.message));
+    }
     if (flux && action==='ana-period') {
       panels.anaPeriod(target.dataset.period);
       const form = document.querySelector('[data-form="analytics"]');
@@ -884,6 +931,18 @@ document.addEventListener('submit',async event=>{
       await api(staffPath('recipe'),{product:Number(input.product),lines});
       panels.refreshInventory(document.querySelector('#inventory-panel'),data).catch(()=>{});
       notice('Ficha técnica salva.');
+    }
+    if (flux && kind==='catalog-new') {
+      await api(staffPath('catalog-save'),{name:input.name,category:input.category,description:input.description,
+        price:Math.round(Number(input.price)*100)});
+      panels.refreshCatalog(document.querySelector('#catalog-panel')).catch(()=>{});
+      notice('Produto adicionado em todas as unidades.');
+    }
+    if (flux && kind==='catalog-row') {
+      await api(staffPath('catalog-save'),{id:Number(input.id),name:input.name,category:input.category,description:input.description,
+        price:input.price===''?null:Math.round(Number(input.price)*100),applyAll:!!input.applyAll});
+      panels.refreshCatalog(document.querySelector('#catalog-panel')).catch(()=>{});
+      notice('Produto atualizado na rede.');
     }
     if (flux && kind==='analytics') {
       panels.setAnalytics(input);
