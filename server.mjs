@@ -293,11 +293,13 @@ CREATE TABLE IF NOT EXISTS waiters (
   UNIQUE(unit,name)
 );
 `);
-for (const [column,definition] of [['driver','INTEGER'],['driver_fee','INTEGER NOT NULL DEFAULT 0'],
-  ['customer_id','INTEGER'],['coupon',"TEXT NOT NULL DEFAULT ''"],['discount','INTEGER NOT NULL DEFAULT 0'],
-  ['redeemed','INTEGER NOT NULL DEFAULT 0'],['waiter','INTEGER']])
-  if (!(await sql("SELECT name FROM pragma_table_info('orders') WHERE name='"+column+"'").get()))
-    await exec('ALTER TABLE orders ADD COLUMN '+column+' '+definition);
+for (const [table,column,definition] of [['orders','driver','INTEGER'],['orders','driver_fee','INTEGER NOT NULL DEFAULT 0'],
+  ['orders','customer_id','INTEGER'],['orders','coupon',"TEXT NOT NULL DEFAULT ''"],['orders','discount','INTEGER NOT NULL DEFAULT 0'],
+  ['orders','redeemed','INTEGER NOT NULL DEFAULT 0'],['orders','waiter','INTEGER'],
+  ['orders','rating','INTEGER'],['orders','rating_comment',"TEXT NOT NULL DEFAULT ''"],
+  ['customers','notes',"TEXT NOT NULL DEFAULT ''"],['coupons','audience',"TEXT NOT NULL DEFAULT 'all'"]])
+  if (!(await sql("SELECT name FROM pragma_table_info('"+table+"') WHERE name='"+column+"'").get()))
+    await exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition);
 if (!(await sql("SELECT name FROM pragma_table_info('units') WHERE name='pix'").get()))
   await exec("ALTER TABLE units ADD COLUMN pix TEXT NOT NULL DEFAULT ''");
 if (!(await sql('SELECT id FROM units LIMIT 1').get()) && config('SEED') !== '0') {
@@ -343,7 +345,7 @@ const featureRoutes = {
   'GET /api/staff/bills':'financeiro','POST /api/staff/bill':'financeiro','GET /api/staff/dre':'financeiro','GET /api/staff/cashflow':'financeiro',
   'GET /api/staff/purchases':'compras','POST /api/staff/supplier':'compras','POST /api/staff/purchase':'compras',
   'GET /api/staff/drivers':'motoboys','POST /api/staff/driver':'motoboys','POST /api/staff/assign-driver':'motoboys','GET /api/staff/settlement':'motoboys',
-  'GET /api/staff/customers':'crm','POST /api/staff/customer':'crm',
+  'GET /api/staff/customers':'crm','POST /api/staff/customer':'crm','GET /api/staff/ratings':'crm',
   'POST /api/staff/coupon':'promocoes',
   'GET /api/staff/reservations':'reservas','POST /api/staff/reservation':'reservas',
   'GET /api/staff/waiters':'equipe','POST /api/staff/waiter':'equipe','GET /api/staff/commissions':'equipe'
@@ -378,8 +380,16 @@ async function panelSettings() {
     kdsDelivered: map['panel.kdsDelivered'] === '1',
     tableWarn: Math.min(240,Math.max(5,Number(map['panel.tableWarn'])||30)),
     tableAlert: Math.min(480,Math.max(5,Number(map['panel.tableAlert'])||60)),
-    loyalty: Math.min(20,Math.max(0,Number(map['panel.loyalty'])||0))
+    loyalty: Math.min(20,Math.max(0,Number(map['panel.loyalty'])||0)),
+    tierSilver: Math.max(0,Number(map['panel.tierSilver'])||50000),
+    tierGold: Math.max(0,Number(map['panel.tierGold'])||150000),
+    crmMessage: String(map['panel.crmMessage']||'').slice(0,300) || 'Oi {nome}! Tudo bem? Você tem R$ {cashback} de cashback pra usar no seu próximo pedido com a gente.'
   };
+}
+function tierFor(spent, silver, gold) {
+  if (spent >= gold && gold > 0) return {level:'ouro', mult:2};
+  if (spent >= silver && silver > 0) return {level:'prata', mult:1.5};
+  return {level:'bronze', mult:1};
 }
 async function cashTotals(sessionId, initial) {
   const rows = await sql('SELECT method, COUNT(*) AS count, SUM(amount) AS total FROM receipts WHERE cash_session=? GROUP BY method').all(sessionId);
@@ -465,6 +475,8 @@ async function publicOrder(order) {
     id: order.id, status: order.status, total: order.total, fee: order.fee, channel: order.channel,
     customer: order.customer, unit: unit.name, table: table?.label ?? null, created: order.created, items: await orderItems(order.id),
     discount: (order.discount || 0) + (order.redeemed || 0), coupon: order.coupon || '', pix,
+    rating: order.rating ?? null, ratingComment: order.rating_comment || '',
+    canRate: features.has('crm') && order.status === 'delivered' && order.rating == null,
     events: (await sql('SELECT status,time FROM events WHERE order_id=? ORDER BY id').all(order.id))
   };
 }
@@ -532,6 +544,23 @@ async function createOrder(input, staffUnit) {
       const today = new Date().toISOString().slice(0,10);
       check(coupon && (!coupon.until || coupon.until >= today),'Cupom inválido ou vencido.');
       check(itemsTotal >= coupon.min_total,'Este cupom pede pedido mínimo de R$ '+(coupon.min_total/100).toFixed(2).replace('.',',')+' em produtos.');
+      if (coupon.audience && coupon.audience!=='all') {
+        const label = {birthday:'aniversariantes do mês',lapsed:'clientes que não pedem há 30 dias ou mais',vip:'clientes dos níveis prata e ouro'}[coupon.audience];
+        check(phone,'Este cupom é exclusivo para '+label+'. Informe seu telefone.');
+        const cust = (await sql('SELECT * FROM customers WHERE unit=? AND phone=?').get(unit.id,phone));
+        check(cust,'Este cupom é exclusivo para '+label+'.');
+        if (coupon.audience==='birthday')
+          check(cust.birthday.slice(0,2)===new Date().toISOString().slice(5,7),'Este cupom é exclusivo para '+label+'.');
+        if (coupon.audience==='lapsed') {
+          const last = (await sql("SELECT MAX(created) AS last FROM orders WHERE customer_id=? AND status='delivered'").get(cust.id))?.last;
+          check(!last || Date.parse(last.replace(' ','T')+'Z') < Date.now()-30*864e5,'Este cupom é exclusivo para '+label+'.');
+        }
+        if (coupon.audience==='vip') {
+          const spent = (await sql("SELECT COALESCE(SUM(total),0) AS s FROM orders WHERE customer_id=? AND status='delivered'").get(cust.id)).s;
+          const p = await panelSettings();
+          check(tierFor(spent,p.tierSilver,p.tierGold).level!=='bronze','Este cupom é exclusivo para '+label+'.');
+        }
+      }
       discount = coupon.kind === 'percent' ? Math.round(itemsTotal*coupon.value/100) : Math.min(coupon.value,itemsTotal);
       couponCode = code;
     }
@@ -646,6 +675,18 @@ export async function handleRequest(req,res) {
       check(order,'Pedido não encontrado.',404);
       if (hosted || q.get('format')==='json') return respond(res,await publicOrder(order));
       return await streamOrder(res,order);
+    }
+    if (post && path === '/api/order-rating') {
+      check(features.has('crm'),'Função desativada nesta instalação.',404);
+      const key = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{24})$/)?.[1];
+      const order = key && (await sql('SELECT * FROM orders WHERE token=?').get(key));
+      check(order,'Pedido não encontrado.',404);
+      check(order.status==='delivered','A avaliação abre quando o pedido é entregue.',409);
+      check(order.rating==null,'Pedido já avaliado. Obrigado!',409);
+      const input = await body(req);
+      await sql('UPDATE orders SET rating=?, rating_comment=? WHERE id=?')
+        .run(integer(input.rating,1,5),clean(input.comment,300),order.id);
+      return respond(res,{ok:true});
     }
     if (get && path === '/api/session-info') return respond(res,{demoAccess});
     if (post && path === '/api/logout') {
@@ -874,9 +915,12 @@ export async function handleRequest(req,res) {
         }
         if (next==='delivered') {
           const sale = (await sql('SELECT customer_id,total FROM orders WHERE id=?').get(id));
-          const pct = Number((await sql("SELECT value FROM settings WHERE name='panel.loyalty'").get())?.value || 0);
-          if (sale?.customer_id && pct>0 && features.has('crm'))
-            await sql('UPDATE customers SET points=points+? WHERE id=?').run(Math.round(sale.total*pct/100),sale.customer_id);
+          const p = await panelSettings();
+          if (sale?.customer_id && p.loyalty>0 && features.has('crm')) {
+            const spent = (await sql("SELECT COALESCE(SUM(total),0) AS s FROM orders WHERE customer_id=? AND status='delivered'").get(sale.customer_id)).s;
+            const tier = tierFor(spent,p.tierSilver,p.tierGold);
+            await sql('UPDATE customers SET points=points+? WHERE id=?').run(Math.round(sale.total*p.loyalty*tier.mult/100),sale.customer_id);
+          }
         }
         if (next==='delivered') {
           const lines = await sql(`SELECT r.ingredient, SUM(r.quantity*i.quantity) AS used FROM order_items i
@@ -932,6 +976,12 @@ export async function handleRequest(req,res) {
       if (input.tableWarn !== undefined) entries['panel.tableWarn'] = integer(input.tableWarn, 5, 240);
       if (input.tableAlert !== undefined) entries['panel.tableAlert'] = integer(input.tableAlert, 5, 480);
       if (input.loyalty !== undefined) entries['panel.loyalty'] = String(integer(input.loyalty, 0, 20));
+      if (input.tierSilver !== undefined) entries['panel.tierSilver'] = String(integer(input.tierSilver, 0, 100000000));
+      if (input.tierGold !== undefined) entries['panel.tierGold'] = String(integer(input.tierGold, 0, 100000000));
+      if (input.crmMessage !== undefined) entries['panel.crmMessage'] = clean(input.crmMessage, 300);
+      const silver = Number(entries['panel.tierSilver'] ?? current.tierSilver);
+      const gold = Number(entries['panel.tierGold'] ?? current.tierGold);
+      check(silver < gold,'O nível prata deve começar abaixo do nível ouro.');
       const warn = Number(entries['panel.tableWarn'] ?? current.tableWarn);
       const alert = Number(entries['panel.tableAlert'] ?? current.tableAlert);
       check(warn <= alert,'O aviso da mesa deve ser menor que o alerta.');
@@ -1415,20 +1465,27 @@ export async function handleRequest(req,res) {
     if (get && path === '/api/staff/customers') {
       const rows = await sql(`SELECT c.*,
         (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS orders,
-        (SELECT MAX(o.created) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS lastOrder,
+        (SELECT MAX(o.created) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS "lastOrder",
+        (SELECT MIN(o.created) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS "firstOrder",
         (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS spent
         FROM customers c WHERE c.unit=? ORDER BY spent DESC LIMIT 300`).all(unit.id);
-      const loyalty = Number((await sql("SELECT value FROM settings WHERE name='panel.loyalty'").get())?.value || 0);
-      return respond(res,{customers:rows,loyalty});
+      const p = await panelSettings();
+      for (const row of rows) row.tier = tierFor(row.spent,p.tierSilver,p.tierGold).level;
+      return respond(res,{customers:rows,loyalty:p.loyalty,tierSilver:p.tierSilver,tierGold:p.tierGold,crmMessage:p.crmMessage});
     }
     if (post && path === '/api/staff/customer') {
       const input = await body(req);
       const id = integer(input.id,1,1e9);
       const birthday = clean(input.birthday,5);
       check(!birthday || /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(birthday),'Aniversário no formato MM-DD.');
-      check((await sql('UPDATE customers SET name=?, birthday=? WHERE id=? AND unit=?')
-        .run(required(input.name,'o nome',80),birthday,id,unit.id)).changes,'Cliente não encontrado.',404);
+      check((await sql('UPDATE customers SET name=?, birthday=?, notes=? WHERE id=? AND unit=?')
+        .run(required(input.name,'o nome',80),birthday,clean(input.notes,500),id,unit.id)).changes,'Cliente não encontrado.',404);
       return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/ratings') {
+      const rows = await sql("SELECT id,customer,total,rating,rating_comment,created FROM orders WHERE unit=? AND rating IS NOT NULL ORDER BY id DESC LIMIT 50").all(unit.id);
+      const agg = (await sql("SELECT AVG(rating) AS avg, COUNT(*) AS count FROM orders WHERE unit=? AND rating IS NOT NULL").get(unit.id));
+      return respond(res,{ratings:rows,average:agg?.avg||0,count:agg?.count||0});
     }
     if (post && path === '/api/staff/coupon') {
       const input = await body(req);
@@ -1449,10 +1506,11 @@ export async function handleRequest(req,res) {
       const minTotal = integer(input.minTotal ?? 0,0,100000000);
       const until = clean(input.until,10);
       check(!until || /^\d{4}-\d{2}-\d{2}$/.test(until),'Validade inválida.');
-      if (id) check((await sql('UPDATE coupons SET code=?,kind=?,value=?,min_total=?,until=? WHERE id=? AND unit=?')
-        .run(code,kind,value,minTotal,until,id,unit.id)).changes,'Cupom não encontrado.',404);
-      else await sql('INSERT INTO coupons (unit,code,kind,value,min_total,until) VALUES (?,?,?,?,?,?)')
-        .run(unit.id,code,kind,value,minTotal,until);
+      const audience = ['birthday','lapsed','vip'].includes(input.audience) ? input.audience : 'all';
+      if (id) check((await sql('UPDATE coupons SET code=?,kind=?,value=?,min_total=?,until=?,audience=? WHERE id=? AND unit=?')
+        .run(code,kind,value,minTotal,until,audience,id,unit.id)).changes,'Cupom não encontrado.',404);
+      else await sql('INSERT INTO coupons (unit,code,kind,value,min_total,until,audience) VALUES (?,?,?,?,?,?,?)')
+        .run(unit.id,code,kind,value,minTotal,until,audience);
       return respond(res,{ok:true});
     }
     if (get && path === '/api/staff/reservations') {
