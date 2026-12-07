@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 800">
+  <!-- Foto provisória do hero. Substitua por uma foto real do prato ou da loja (hero.svg, hero.png, hero.jpg — ajuste o caminho em public/brand.mjs). -->
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="38%" r="75%">
+      <stop offset="0%" stop-color="#e0a23f" stop-opacity=".22"/>
+      <stop offset="55%" stop-color="#e0a23f" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="lines" width="26" height="26" patternUnits="userSpaceOnUse" patternTransform="rotate(25)">
+      <line x1="0" y1="0" x2="0" y2="26" stroke="#f4f1e9" stroke-opacity=".05" stroke-width="2"/>
+    </pattern>
+  </defs>
+  <rect width="800" height="800" fill="#131211"/>
+  <rect width="800" height="800" fill="url(#lines)"/>
+  <rect width="800" height="800" fill="url(#glow)"/>
+  <g transform="translate(400 420)">
+    <ellipse cx="0" cy="150" rx="240" ry="34" fill="#000" opacity=".45"/>
+    <circle cx="0" cy="0" r="220" fill="#1a1815" stroke="#f4f1e9" stroke-width="10"/>
+    <circle cx="0" cy="0" r="168" fill="none" stroke="#e0a23f" stroke-width="4" stroke-dasharray="2 14" stroke-linecap="round"/>
+    <g fill="none" stroke="#f4f1e9" stroke-width="18" stroke-linecap="round">
+      <path d="M-118 34a118 118 0 0 1 236 0z" fill="#e0a23f" stroke="none"/>
+      <line x1="-140" y1="34" x2="140" y2="34"/>
+      <line x1="-106" y1="72" x2="106" y2="72"/>
+    </g>
+    <circle cx="0" cy="-96" r="11" fill="#f4f1e9"/>
+  </g>
+  <text x="400" y="716" text-anchor="middle" font-family="Archivo, Arial, sans-serif" font-size="30" font-weight="700" letter-spacing="6" fill="#b0a696">SUA FOTO AQUI</text>
+</svg>
