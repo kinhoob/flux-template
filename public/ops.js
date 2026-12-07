@@ -52,6 +52,7 @@ export function createOperations({escape,brl,button,opt,field,dateLabel,channels
         field('Nome do cliente','customer','','maxlength="80"')+field('Telefone com DDD','phone','','type="tel" maxlength="35"')+
         '<div data-pos-address>'+field('Endereço completo','address','','maxlength="300"')+'</div>'+
         '<label>Pagamento<select name="payment">'+paymentOptions('Receber depois')+'</select></label>'+
+        (data.waiters?.some(w=>w.active)?'<label>Garçom<select name="waiter">'+opt('','Sem garçom')+data.waiters.filter(w=>w.active).map(w=>opt(w.id,w.name)).join('')+'</select></label>':'')+
         '<label>Observações<textarea name="notes" maxlength="500"></textarea></label>'+
         '<div class="line"><strong>Total</strong><strong class="price" data-pos-total></strong></div>'+
         '<button class="button">Registrar pedido</button><p class="error" role="alert"></p></section></div></form>';
@@ -91,7 +92,7 @@ export function createOperations({escape,brl,button,opt,field,dateLabel,channels
         '<div class="kt-who"><p>'+escape(order.customer)+(order.phone?' · '+escape(order.phone):'')+'</p>'+(order.address?'<p>'+escape(order.address)+'</p>':'')+'</div>'+
         '<div class="kt-items">'+rows+'</div>'+
         (order.notes?'<p class="kt-notes"><b>OBS:</b> '+escape(order.notes)+'</p>':'')+
-        '<div class="kt-totals">'+(order.fee?'<div><span>Entrega</span><span>'+brl(order.fee)+'</span></div>':'')+
+        '<div class="kt-totals">'+(order.discount?'<div><span>Desconto'+(order.coupon?' ('+escape(order.coupon)+')':'')+'</span><span>−'+brl(order.discount)+'</span></div>':'')+(order.fee?'<div><span>Entrega</span><span>'+brl(order.fee)+'</span></div>':'')+
         '<div class="kt-total"><span>Total</span><span>'+brl(order.total)+'</span></div></div>'+
         (order.payment_preference?'<p class="kt-meta">Pagamento na entrega · '+escape(paymentNames[order.payment_preference])+'</p>':'')+
         '<p class="kt-foot">Obrigado pela preferência</p>'+
