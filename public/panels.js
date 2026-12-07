@@ -303,9 +303,263 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
       '</tbody></table></div>':'<p>Nenhum produto cadastrado.</p>')+'</section>';
   }
 
+  // ---------- Financeiro (contas, DRE, fluxo) ----------
+  const fin = {kind:'pay', from:'', to:''};
+  function finance() {
+    return '<div id="finance-panel" class="stack"><p class="subtle">Carregando financeiro…</p></div>';
+  }
+  async function refreshFinance(el) {
+    fin.from = fin.from || localISO(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+    fin.to = fin.to || localISO(new Date());
+    const tz = new Date().getTimezoneOffset();
+    const [bills, dre, flow] = await Promise.all([
+      api(staffPath('bills')+'&kind='+fin.kind),
+      api(staffPath('dre')+'&from='+fin.from+'&to='+fin.to+'&tz='+tz),
+      api(staffPath('cashflow'))
+    ]);
+    el.dataset.bills = JSON.stringify(bills.bills);
+    const billStatus = {open:'Em aberto',paid:'Pago',cancelled:'Cancelada'};
+    const billRow = b => '<div class="line"><span><strong>'+escape(b.description)+'</strong> · vence '+b.due.split('-').reverse().join('/')+
+      (b.category?' · '+escape(b.category):'')+(b.paid?' · pago '+b.paid.split('-').reverse().join('/'):'')+
+      '</span><div class="row"><span class="pill">'+billStatus[b.status]+'</span><strong>'+brl(b.amount)+'</strong>'+
+      (b.status==='open'?button('Pagar','bill-pay','data-id="'+b.id+'"','outline mini')+
+        button('Editar','bill-edit','data-id="'+b.id+'"','outline mini')+
+        button('Cancelar','bill-cancel','data-id="'+b.id+'"','outline mini'):
+        button('Reabrir','bill-reopen','data-id="'+b.id+'"','outline mini'))+
+      (b.status!=='paid'?button('Remover','bill-remove','data-id="'+b.id+'"','outline mini'):'')+'</div></div>';
+    const overdue = flow.bills.filter(b=>b.due<flow.today);
+    const upcoming = flow.bills.filter(b=>b.due>=flow.today);
+    el.innerHTML =
+      '<div class="row"><button type="button" class="button '+(fin.kind==='pay'?'':'outline')+' mini" data-action="bill-kind" data-kind="pay">Contas a pagar</button>'+
+      '<button type="button" class="button '+(fin.kind==='receive'?'':'outline')+' mini" data-action="bill-kind" data-kind="receive">Contas a receber</button></div>'+
+      '<div class="split"><form class="panel" data-form="bill"><h3 id="bill-form-title">Nova conta</h3><input type="hidden" name="id" value="">'+
+      '<label>Tipo<select name="kind">'+opt('pay','A pagar',fin.kind)+opt('receive','A receber',fin.kind)+'</select></label>'+
+      field('Descrição','description','','required maxlength="160"')+
+      field('Valor (R$)','amount','','required type="number" min="0.01" step="0.01"')+
+      field('Vencimento','due','','required type="date"')+
+      field('Categoria (opcional)','category','','maxlength="60" placeholder="Aluguel, fornecedor, salário…"')+
+      '<button class="button">Salvar conta</button><p class="error" role="alert"></p></form>'+
+      '<section class="panel"><h3>'+(fin.kind==='pay'?'A pagar':'A receber')+'</h3>'+
+      (bills.bills.length?bills.bills.map(billRow).join(''):'<p class="subtle">Nenhuma conta '+(fin.kind==='pay'?'a pagar':'a receber')+' cadastrada.</p>')+'</section></div>'+
+      '<section class="panel"><div class="row bar"><h3>DRE do período</h3>'+
+      '<form class="row" data-form="dre-period">'+field('De','from',fin.from,'type="date" required')+field('Até','to',fin.to,'type="date" required')+
+      '<button class="button mini">Aplicar</button><p class="error" role="alert"></p></form></div>'+
+      '<div class="grid finance">'+
+      '<div><span>Receita (vendas + taxas)</span><strong>'+brl(dre.revenue)+'</strong></div>'+
+      '<div><span>CMV</span><strong>'+brl(dre.cmv)+'</strong></div>'+
+      '<div><span>Margem bruta</span><strong>'+brl(dre.gross)+'</strong></div>'+
+      '<div><span>Saídas rápidas</span><strong>'+brl(dre.expenses)+'</strong></div>'+
+      '<div><span>Contas pagas</span><strong>'+brl(dre.paidOut)+'</strong></div>'+
+      '<div><span>Contas recebidas</span><strong>'+brl(dre.paidIn)+'</strong></div>'+
+      '<div><span>Resultado do período</span><strong>'+brl(dre.net)+'</strong></div></div>'+
+      '<p class="subtle">'+dre.orders+' pedidos entregues no período. O resultado desconta CMV, saídas rápidas e contas pagas, e soma contas recebidas.</p>'+
+      (dre.billsPaid.length?'<h3>Contas quitadas por categoria</h3>'+dre.billsPaid.map(b=>'<div class="line"><span>'+(b.kind==='pay'?'−':'+')+' '+(escape(b.category)||'Sem categoria')+'</span><strong>'+brl(b.total)+'</strong></div>').join(''):'')+
+      '</section>'+
+      '<section class="panel"><h3>Fluxo de caixa (30 dias)</h3><div class="grid finance">'+
+      '<div><span>Dinheiro em caixa agora</span><strong>'+(flow.cashNow===null?'Caixa fechado':brl(flow.cashNow))+'</strong></div>'+
+      '<div><span>Vencido a pagar</span><strong>'+brl(flow.overduePay)+'</strong></div>'+
+      '<div><span>A pagar em 30 dias</span><strong>'+brl(flow.upcomingPay)+'</strong></div>'+
+      '<div><span>A receber em 30 dias</span><strong>'+brl(flow.upcomingReceive)+'</strong></div></div>'+
+      (overdue.length?'<h3>Vencidas</h3>'+overdue.map(b=>'<div class="line"><span>'+escape(b.description)+' · venceu '+b.due.split('-').reverse().join('/')+'</span><strong>'+brl(b.amount)+'</strong></div>').join(''):'')+
+      (upcoming.length?'<h3>Próximas</h3>'+upcoming.map(b=>'<div class="line"><span>'+escape(b.description)+' · '+(b.kind==='pay'?'pagar':'receber')+' '+b.due.split('-').reverse().join('/')+'</span><strong>'+brl(b.amount)+'</strong></div>').join(''):'')+
+      '</section>';
+  }
+
+  // ---------- Compras ----------
+  const buy = {};
+  function purchasing() {
+    return '<div id="purchasing-panel" class="stack"><p class="subtle">Carregando compras…</p></div>';
+  }
+  function purchaseStatusPill(status) {
+    return '<span class="pill">'+({open:'Aberta',received:'Recebida',cancelled:'Cancelada'})[status]+'</span>';
+  }
+  async function refreshPurchasing(el) {
+    const d = await api(staffPath('purchases'));
+    el.dataset.purchases = JSON.stringify(d.purchases);
+    el.dataset.ingredients = JSON.stringify(d.ingredients.map(i=>({id:i.id,name:i.name,measure:i.measure,cost:i.cost})));
+    el.dataset.suppliers = JSON.stringify(d.suppliers);
+    const ingredientOptions = d.ingredients.map(i=>opt(i.id,i.name+' ('+i.measure+')')).join('');
+    el.innerHTML =
+      (d.suggestion.length?'<section class="panel"><h3>Sugestão de compra</h3>'+
+        '<p class="subtle">Ingredientes abaixo do estoque mínimo. Quantidade sugerida para voltar ao dobro do mínimo.</p>'+
+        d.suggestion.map(s=>'<div class="line"><span><strong>'+escape(s.name)+'</strong> · '+s.stock+' '+s.measure+' em estoque (mínimo '+s.min+')</span>'+
+          '<span>comprar '+s.needed+' '+s.measure+' · ~'+brl(Math.round(s.needed*s.cost))+'</span></div>').join('')+'</section>':'')+
+      '<div class="split"><form class="panel" data-form="purchase"><h3 id="purchase-form-title">Nova compra</h3><input type="hidden" name="id" value="">'+
+      '<input type="hidden" name="lines" value="[]">'+
+      '<label>Fornecedor<select name="supplier">'+opt('','Sem fornecedor')+d.suppliers.map(s=>opt(s.id,s.name)).join('')+'</select></label>'+
+      '<div class="row"><label>Ingrediente<select name="ingredient">'+ingredientOptions+'</select></label>'+
+      field('Quantidade','quantity','','type="number" min="0.001" step="0.001"')+
+      field('Custo un. (R$)','cost','','type="number" min="0" step="0.01"')+'</div>'+
+      '<div class="row">'+button('Adicionar item','purchase-line-add','','outline mini')+button('Limpar itens','purchase-line-clear','','outline mini')+'</div>'+
+      '<div id="purchase-lines"></div>'+
+      field('Observações','notes','','maxlength="300"')+
+      '<button class="button">Salvar compra</button><p class="error" role="alert"></p></form>'+
+      '<section class="panel"><h3>Compras</h3>'+
+      (d.purchases.length?d.purchases.map(p=>'<div class="line"><span><strong>#'+p.id+'</strong> · '+(escape(p.supplier_name)||'Sem fornecedor')+' · '+dateLabel(p.created)+
+        '<br><small>'+p.items.map(i=>i.quantity+' '+i.measure+' '+escape(i.name)).join(', ')+'</small></span>'+
+        '<div class="row">'+purchaseStatusPill(p.status)+'<strong>'+brl(p.total)+'</strong>'+
+        (p.status==='open'?button('Receber no estoque','purchase-receive','data-id="'+p.id+'"','outline mini')+
+          button('Editar','purchase-edit','data-id="'+p.id+'"','outline mini')+
+          button('Cancelar','purchase-cancel','data-id="'+p.id+'"','outline mini'):'')+
+        (p.status!=='received'?button('Remover','purchase-remove','data-id="'+p.id+'"','outline mini'):'')+'</div></div>').join(''):'<p class="subtle">Nenhuma compra registrada.</p>')+
+      '</section></div>'+
+      '<div class="split"><form class="panel" data-form="supplier"><h3 id="supplier-form-title">Cadastrar fornecedor</h3><input type="hidden" name="id" value="">'+
+      field('Nome','name','','required maxlength="80"')+field('Contato','contact','','maxlength="80"')+field('Telefone','phone','','maxlength="35"')+
+      '<button class="button">Salvar fornecedor</button><p class="error" role="alert"></p></form>'+
+      '<section class="panel"><h3>Fornecedores</h3>'+
+      (d.suppliers.length?d.suppliers.map(s=>'<div class="line"><span><strong>'+escape(s.name)+'</strong>'+(s.contact?' · '+escape(s.contact):'')+(s.phone?' · '+escape(s.phone):'')+'</span>'+
+        '<div class="row">'+button('Editar','supplier-edit','data-id="'+s.id+'"','outline mini')+button('Remover','supplier-remove','data-id="'+s.id+'"','outline mini')+'</div></div>').join(''):'<p class="subtle">Nenhum fornecedor cadastrado.</p>')+
+      '</section></div>';
+  }
+
+  // ---------- Entregadores ----------
+  const del = {from:'', to:''};
+  function deliveries() {
+    return '<div id="deliveries-panel" class="stack"><p class="subtle">Carregando entregas…</p></div>';
+  }
+  async function refreshDeliveries(el) {
+    del.from = del.from || localISO(new Date());
+    del.to = del.to || localISO(new Date());
+    const tz = new Date().getTimezoneOffset();
+    const [d, s] = await Promise.all([
+      api(staffPath('drivers')),
+      api(staffPath('settlement')+'&from='+del.from+'&to='+del.to+'&tz='+tz)
+    ]);
+    el.dataset.drivers = JSON.stringify(d.drivers);
+    const active = d.drivers.filter(x=>x.active);
+    el.innerHTML =
+      '<section class="panel"><h3>Entregas em andamento</h3>'+
+      (d.open.length?d.open.map(o=>'<form class="line" data-form="assign-driver"><input type="hidden" name="order" value="'+o.id+'">'+
+        '<span><strong>#'+o.id+'</strong> · '+escape(o.customer)+' · '+brl(o.total)+'<br><small>'+escape(o.address)+'</small></span>'+
+        '<div class="row"><label class="subtle">Entregador<select name="driver">'+opt('','—')+active.map(x=>opt(x.id,x.name,o.driver)).join('')+'</select></label>'+
+        field('Taxa (R$)','fee',(o.driver_fee||0)/100,'type="number" min="0" step="0.01"')+
+        '<button class="button mini">Atribuir</button></div><p class="error" role="alert"></p></form>').join(''):'<p class="subtle">Nenhuma entrega em andamento.</p>')+
+      '</section>'+
+      '<section class="panel"><div class="row bar"><h3>Acerto do período</h3>'+
+      '<form class="row" data-form="settlement">'+field('De','from',del.from,'type="date" required')+field('Até','to',del.to,'type="date" required')+
+      '<button class="button mini">Aplicar</button><p class="error" role="alert"></p></form></div>'+
+      (s.drivers.length?'<table class="data-table"><thead><tr><th>Entregador</th><th>Entregas</th><th>Taxas a pagar</th><th>Dinheiro a recolher</th><th>Total entregue</th></tr></thead><tbody>'+
+        s.drivers.map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+x.deliveries+'</td><td>'+brl(x.fees)+'</td><td>'+brl(x.cash)+'</td><td>'+brl(x.totals)+'</td></tr>').join('')+
+        '</tbody></table>':'<p class="subtle">Nenhum entregador cadastrado.</p>')+
+      (s.unassigned.deliveries?'<p class="subtle">'+s.unassigned.deliveries+' entrega(s) sem entregador no período · '+brl(s.unassigned.totals)+'</p>':'')+
+      '<p class="subtle">Dinheiro a recolher é o que o entregador recebeu em espécie e deve repassar. Taxas a pagar é o que a casa deve a ele.</p></section>'+
+      '<div class="split"><form class="panel" data-form="driver"><h3 id="driver-form-title">Cadastrar entregador</h3><input type="hidden" name="id" value="">'+
+      field('Nome','name','','required maxlength="80"')+field('Telefone','phone','','maxlength="35"')+
+      '<div class="checkboxes"><label><input type="checkbox" name="active" checked> Ativo</label></div>'+
+      '<button class="button">Salvar entregador</button><p class="error" role="alert"></p></form>'+
+      '<section class="panel"><h3>Entregadores</h3>'+
+      (d.drivers.length?d.drivers.map(x=>'<div class="line"><span><strong>'+escape(x.name)+'</strong>'+(x.phone?' · '+escape(x.phone):'')+'</span>'+
+        '<div class="row"><span class="pill">'+(x.active?'Ativo':'Inativo')+'</span>'+
+        button('Editar','driver-edit','data-id="'+x.id+'"','outline mini')+button('Remover','driver-remove','data-id="'+x.id+'"','outline mini')+'</div></div>').join(''):'<p class="subtle">Nenhum entregador cadastrado.</p>')+
+      '</section></div>';
+  }
+
+  // ---------- Clientes ----------
+  const crm = {filter:'all'};
+  function customers() {
+    return '<div id="customers-panel" class="stack"><p class="subtle">Carregando clientes…</p></div>';
+  }
+  function customerRows(list) {
+    return list.length?list.map(c=>'<div class="line"><span><strong>'+escape(c.name)+'</strong> · '+escape(c.phone)+
+      (c.birthday?' · aniversário '+c.birthday.split('-').reverse().join('/'):'')+'<br><small>'+
+      c.orders+' pedido(s) · '+brl(c.spent)+' em compras'+(c.lastOrder?' · último '+dateLabel(c.lastOrder):' · nunca pediu')+'</small></span>'+
+      '<div class="row"><span class="pill">Cashback '+brl(c.points)+'</span>'+
+      button('Editar','customer-edit','data-id="'+c.id+'"','outline mini')+'</div></div>').join(''):'<p class="subtle">Nenhum cliente nesta seleção.</p>';
+  }
+  async function refreshCustomers(el) {
+    const d = await api(staffPath('customers'));
+    el.dataset.customers = JSON.stringify(d.customers);
+    const month = String(new Date().getMonth()+1).padStart(2,'0');
+    const cutoff = new Date(Date.now()-30*864e5);
+    const birthdays = d.customers.filter(c=>c.birthday.startsWith(month+'-'));
+    const inactive = d.customers.filter(c=>!c.lastOrder || Date.parse(c.lastOrder.replace(' ','T')+'Z')<cutoff);
+    const withPoints = d.customers.filter(c=>c.points>0);
+    const lists = {all:d.customers, birthdays, inactive, points:withPoints};
+    const filters = [['all','Todos'],['birthdays','Aniversariantes do mês'],['inactive','Sumidos (30+ dias)'],['points','Com cashback']];
+    el.innerHTML =
+      '<section class="panel"><h3>Cashback</h3>'+
+      '<form class="row" data-form="loyalty">'+field('Cashback por compra (%)','loyalty',d.loyalty,'type="number" min="0" max="20" step="1" required')+
+      '<button class="button mini">Salvar</button><p class="error" role="alert"></p></form>'+
+      '<p class="subtle">A cada pedido entregue, o cliente acumula esse percentual do valor pago como cashback, que ele usa como desconto no próximo pedido. 0% desliga o programa.</p></section>'+
+      '<div class="row">'+filters.map(([key,label])=>'<button type="button" class="button '+(crm.filter===key?'':'outline')+' mini" data-action="customer-filter" data-filter="'+key+'">'+label+
+        ' <span class="pill">'+lists[key].length+'</span></button>').join('')+'</div>'+
+      '<section class="panel"><h3>'+filters.find(([key])=>key===crm.filter)[1]+'</h3>'+customerRows(lists[crm.filter]||d.customers)+'</section>';
+  }
+
+  // ---------- Reservas ----------
+  const resv = {day:''};
+  function reservations() {
+    return '<div id="reservations-panel" class="stack"><p class="subtle">Carregando reservas…</p></div>';
+  }
+  async function refreshReservations(el) {
+    resv.day = resv.day || localISO(new Date());
+    const d = await api(staffPath('reservations')+'&day='+resv.day);
+    el.dataset.reservations = JSON.stringify(d.reservations);
+    el.dataset.tables = JSON.stringify(d.tables);
+    const statusLabel = {confirmed:'Confirmada',seated:'Sentou',cancelled:'Cancelada',noshow:'No-show'};
+    el.innerHTML =
+      '<div class="row bar"><form class="row" data-form="reservation-day">'+field('Dia','day',d.day,'type="date" required')+
+      '<button class="button mini">Ver dia</button><p class="error" role="alert"></p></form></div>'+
+      '<div class="split"><form class="panel" data-form="reservation"><h3 id="reservation-form-title">Nova reserva</h3><input type="hidden" name="id" value="">'+
+      field('Nome','customer','','required maxlength="80"')+field('Telefone','phone','','maxlength="35"')+
+      field('Pessoas','party','2','type="number" min="1" max="40" required')+
+      field('Data e horário','starts',d.day+'T19:00','type="datetime-local" required')+
+      '<label>Mesa (opcional)<select name="tableId">'+opt('','Qualquer mesa')+d.tables.map(t=>opt(t.id,'Mesa '+t.label)).join('')+'</select></label>'+
+      field('Observações','notes','','maxlength="300"')+
+      '<button class="button">Salvar reserva</button><p class="error" role="alert"></p></form>'+
+      '<section class="panel"><h3>Reservas de '+d.day.split('-').reverse().join('/')+'</h3>'+
+      (d.reservations.length?d.reservations.map(r=>'<div class="line"><span><strong>'+r.starts.slice(11,16)+'</strong> · '+escape(r.customer)+
+        ' · '+r.party+' pessoa(s)'+(r.table_label?' · Mesa '+escape(r.table_label):'')+(r.phone?' · '+escape(r.phone):'')+
+        (r.notes?'<br><small>'+escape(r.notes)+'</small>':'')+'</span>'+
+        '<div class="row"><span class="pill">'+statusLabel[r.status]+'</span>'+
+        (r.status==='confirmed'?button('Sentou','reservation-seated','data-id="'+r.id+'"','outline mini')+
+          button('Editar','reservation-edit','data-id="'+r.id+'"','outline mini')+
+          button('No-show','reservation-noshow','data-id="'+r.id+'"','outline mini')+
+          button('Cancelar','reservation-cancelled','data-id="'+r.id+'"','outline mini'):
+          button('Reabrir','reservation-confirmed','data-id="'+r.id+'"','outline mini'))+'</div></div>').join(''):'<p class="subtle">Nenhuma reserva neste dia.</p>')+
+      '</section></div>';
+  }
+
+  // ---------- Equipe ----------
+  const teamSt = {from:'', to:''};
+  function teamView() {
+    return '<div id="team-panel" class="stack"><p class="subtle">Carregando equipe…</p></div>';
+  }
+  async function refreshTeam(el) {
+    teamSt.from = teamSt.from || localISO(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+    teamSt.to = teamSt.to || localISO(new Date());
+    const tz = new Date().getTimezoneOffset();
+    const [w, c] = await Promise.all([
+      api(staffPath('waiters')),
+      api(staffPath('commissions')+'&from='+teamSt.from+'&to='+teamSt.to+'&tz='+tz)
+    ]);
+    el.dataset.waiters = JSON.stringify(w.waiters);
+    el.innerHTML =
+      '<div class="split"><form class="panel" data-form="waiter"><h3 id="waiter-form-title">Cadastrar garçom</h3><input type="hidden" name="id" value="">'+
+      field('Nome','name','','required maxlength="80"')+
+      field('Comissão sobre vendas (%)','commission','0','type="number" min="0" max="50" step="1" required')+
+      '<div class="checkboxes"><label><input type="checkbox" name="active" checked> Ativo</label></div>'+
+      '<button class="button">Salvar garçom</button><p class="error" role="alert"></p></form>'+
+      '<section class="panel"><h3>Garçons</h3>'+
+      (w.waiters.length?w.waiters.map(x=>'<div class="line"><span><strong>'+escape(x.name)+'</strong> · comissão '+x.commission+'%</span>'+
+        '<div class="row"><span class="pill">'+(x.active?'Ativo':'Inativo')+'</span>'+
+        button('Editar','waiter-edit','data-id="'+x.id+'"','outline mini')+button('Remover','waiter-remove','data-id="'+x.id+'"','outline mini')+'</div></div>').join(''):'<p class="subtle">Nenhum garçom cadastrado.</p>')+
+      '</section></div>'+
+      '<section class="panel"><div class="row bar"><h3>Comissões do período</h3>'+
+      '<form class="row" data-form="commissions">'+field('De','from',teamSt.from,'type="date" required')+field('Até','to',teamSt.to,'type="date" required')+
+      '<button class="button mini">Aplicar</button><p class="error" role="alert"></p></form></div>'+
+      (c.waiters.length?'<table class="data-table"><thead><tr><th>Garçom</th><th>Pedidos</th><th>Vendas</th><th>Comissão</th><th>A pagar</th></tr></thead><tbody>'+
+        c.waiters.map(x=>'<tr><td>'+escape(x.name)+'</td><td>'+x.orders+'</td><td>'+brl(x.sales)+'</td><td>'+x.commission+'%</td><td>'+brl(x.due)+'</td></tr>').join('')+
+        '</tbody></table>':'<p class="subtle">Nenhum garçom cadastrado.</p>')+
+      '<p class="subtle">Vendas contam os itens dos pedidos entregues lançados por cada garçom no PDV ou no atendimento de mesa.</p></section>';
+  }
+
   return {
     kds, kdsBoard, tableMap, cash, refreshCash, inventory, refreshInventory, analytics, refreshAnalytics,
     matrix, refreshMatrix, catalog, refreshCatalog,
+    finance, refreshFinance, purchasing, refreshPurchasing, deliveries, refreshDeliveries,
+    customers, refreshCustomers, reservations, refreshReservations, team: teamView, refreshTeam,
+    fin, buy, del, resv, teamState: teamSt, crm,
     setMatrixDays(days) { matrixDays = days; },
     anaState: ana, anaQuery, invState: inv,
     anaPeriod(key) {
