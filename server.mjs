@@ -646,11 +646,14 @@ const waGapMs = () => { const v = config('WA_SEND_GAP_MS'); return v ? Math.max(
 async function waSettings() {
   const rows = await sql("SELECT name,value FROM settings WHERE name LIKE 'wa.%' OR name LIKE 'ai.%'").all();
   const m = Object.fromEntries(rows.map(r=>[r.name,r.value]));
+  const geminiKey = config('GEMINI_API_KEY') || process.env.GEMINI_API_KEY || '';
+  const aiBase = String(m['ai.baseUrl']||'') || 'https://generativelanguage.googleapis.com/v1beta/openai';
   return {
     token: String(m['wa.token']||''), verifyToken: String(m['wa.verifyToken']||''), appSecret: String(m['wa.appSecret']||''),
     pauseHours: Math.min(72,Math.max(1,Number(m['wa.pauseHours'])||12)),
     personality: String(m['wa.personality']||''), rules: String(m['wa.rules']||''),
-    aiBase: String(m['ai.baseUrl']||''), aiKey: String(m['ai.key']||''), aiModel: String(m['ai.model']||'')
+    aiBase, aiKey: String(m['ai.key']||'') || geminiKey, aiKeyFromEnv: !m['ai.key'] && !!geminiKey,
+    aiModel: String(m['ai.model']||'') || (aiBase.includes('generativelanguage.googleapis.com') ? 'gemini-2.5-flash' : '')
   };
 }
 async function rawBody(req, limit=1000000) {
@@ -782,7 +785,7 @@ async function processConversation(id) {
     if (conv.mode==='human') await sql("UPDATE wa_conversations SET mode='ai' WHERE id=?").run(id);
     const unit = await sql('SELECT * FROM units WHERE id=?').get(conv.unit);
     const s = await waSettings();
-    if (!s.aiBase || !s.aiModel) { return; }
+    if (!s.aiBase || !s.aiModel || !s.aiKey) { console.log('whatsapp: IA sem chave configurada; conversa '+id+' sem resposta.'); return; }
     const {messages,actions} = await waAskAI(unit, conv, s);
     const notes = [];
     for (const a of actions.slice(0,3)) {
@@ -1064,7 +1067,7 @@ export async function handleRequest(req,res) {
       const cash = await sql('SELECT * FROM cash_sessions WHERE unit=? AND closed IS NULL').get(unit.id);
       const coupons = features.has('promocoes') ? await sql('SELECT * FROM coupons WHERE unit=? ORDER BY code').all(unit.id) : [];
       const waiters = features.has('equipe') ? await sql('SELECT * FROM waiters WHERE unit=? ORDER BY name').all(unit.id) : [];
-      return respond(res,{unit,tables,tableStatus,orders,stats,products,catalog:products,manager,role:session.role,features:[...features],banners:await bannersFor(unit.id),panel:await panelSettings(),whatsapp:(manager || session.role==='gerente') && features.has('atendimento') ? await waSettings() : null,cash:cash||null,coupons,waiters,...finance});
+      return respond(res,{unit,tables,tableStatus,orders,stats,products,catalog:products,manager,role:session.role,features:[...features],banners:await bannersFor(unit.id),panel:await panelSettings(),whatsapp:(manager || session.role==='gerente') && features.has('atendimento') ? (({aiKeyFromEnv,...ws})=>({...ws,aiKey:aiKeyFromEnv?'':ws.aiKey}))(await waSettings()) : null,cash:cash||null,coupons,waiters,...finance});
     }
     if (post && path === '/api/staff/unit') {
       const input = await body(req);
