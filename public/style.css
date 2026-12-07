@@ -314,3 +314,22 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .table-card strong{color:#292019}
 .table-legend{color:#5c4d3c}
 .table-card .table-dot{border:1px solid #0002}
+
+/* Navegação com ícones: texto aparece no hover ou foco de teclado */
+.nav-icon{width:20px;height:20px;flex:none}
+.admin-nav .button{display:flex;align-items:center;gap:.6rem}
+@media (min-width:900px){
+  .admin-layout{grid-template-columns:auto minmax(0,1fr)}
+  .admin-nav{width:64px;overflow:hidden;transition:width .18s ease}
+  .admin-nav:hover,.admin-nav:focus-within{width:216px}
+  .admin-nav .button{white-space:nowrap}
+  .admin-nav .nav-label{opacity:0;max-width:0;overflow:hidden;transition:opacity .12s ease,max-width .18s ease}
+  .admin-nav:hover .nav-label,.admin-nav:focus-within .nav-label{opacity:1;max-width:150px}
+  .admin-nav-group p{opacity:0;height:0;margin:0;overflow:hidden;transition:opacity .15s ease}
+  .admin-nav:hover .admin-nav-group p,.admin-nav:focus-within .admin-nav-group p{opacity:1;height:auto;margin:.2rem .6rem}
+}
+
+/* Catálogo central */
+.catalog-cell form.row{display:grid;grid-template-columns:1.6fr 1fr 1.8fr .7fr auto auto auto;gap:.5rem;align-items:center;width:100%;margin:0}
+.catalog-cell input{min-width:0}
+@media(max-width:700px){.admin-hero-inner{grid-template-columns:minmax(0,1fr)}}
