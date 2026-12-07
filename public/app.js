@@ -529,10 +529,10 @@ function staffContent() {
     field('Pausa da IA após resposta da equipe (horas)','waPauseHours',data.whatsapp.pauseHours,'type="number" min="1" max="72" required')+
     field('Personalidade do atendente','waPersonality',data.whatsapp.personality,'maxlength="600" placeholder="Ex.: atendente simpático, fala curto, chama o cliente pelo nome"')+
     '<label>Regras da casa<textarea name="waRules" maxlength="1200" rows="3" placeholder="Ex.: não prometa desconto; se pedirem algo fora do cardápio, chame a equipe.">'+escape(data.whatsapp.rules||'')+'</textarea></label>'+
-    '<p class="subtle">Em branco, o atendente usa o Gemini (plano gratuito) com a chave do servidor (FLUX_GEMINI_API_KEY) e o modelo gemini-2.5-flash.</p>'+
+    '<p class="subtle">Em branco, o atendente usa o Gemini (plano gratuito) com a chave do servidor (FLUX_GEMINI_API_KEY) e o modelo gemini-3.5-flash.</p>'+
     field('URL da API de IA (compatível com OpenAI)','aiBaseUrl',data.whatsapp.aiBase,'maxlength="200" placeholder="https://generativelanguage.googleapis.com/v1beta/openai"')+
     field('Chave da API de IA','aiKey',data.whatsapp.aiKey,'maxlength="300" placeholder="Chave gratuita do Google AI Studio"')+
-    field('Modelo','aiModel',data.whatsapp.aiModel,'maxlength="120" placeholder="gemini-2.5-flash"')+
+    field('Modelo','aiModel',data.whatsapp.aiModel,'maxlength="120" placeholder="gemini-3.5-flash"')+
     '<button class="button">Salvar atendente</button><p class="error" role="alert"></p></form>':'')+'</div>';
   if (state.tab==='Promoções') return '<div class="compact">'+bannerForm()+couponForm()+'</div>';
   if (flux && state.tab==='Financeiro') return panels.finance();
