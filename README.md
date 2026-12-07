@@ -1,6 +1,6 @@
 # Flux Template
 
-Sistema completo para restaurante, pronto para virar o site de um cliente: cardápio digital, pedido por QR Code na mesa, delivery próprio, PDV de balcão, painel da equipe com fila de preparo, impressão de comandas e tickets, promoções em banner e relatório de faturamento.
+Sistema completo para restaurante, pronto para virar o site de um cliente: cardápio digital, pedido por QR Code na mesa, delivery próprio, PDV de balcão, painel da equipe com fila de preparo, cozinha em kanban (KDS), mapa de mesas em tempo real, caixa por turno, estoque com ficha técnica e CMV, análise de vendas, impressão de comandas e tickets, promoções em banner e relatório de faturamento.
 
 Feito a partir de um sistema real em produção, com a identidade genérica: tudo que muda de um restaurante para outro está em arquivos de configuração.
 
@@ -19,7 +19,13 @@ Instale as dependências com `npm ci` e execute `npm start` (Node.js 22.13 ou su
 - **Salão.** Em **Mesas**, gere, baixe ou imprima o QR de cada mesa. Pedidos feitos pelo QR chegam à fila com o número da mesa.
 - **PDV.** Registre vendas de balcão, mesa e delivery. Você pode registrar o recebimento na hora ou mais tarde pelo próprio pedido.
 - **Pedidos.** Acompanhe as filas **Pedidos das mesas**, **Delivery** e **Balcão**, imprima comandas pelo navegador e ative o alerta sonoro da equipe. No delivery, registre o despacho para atualizar o acompanhamento do cliente.
+- **KDS.** A aba **Cozinha · KDS** mostra a produção em kanban (Recebidos, Em preparo, Prontos e, no delivery, Em rota), com filtro por canal, busca e cartões que mudam de cor conforme o tempo de espera passa da meta configurada.
+- **Mesas.** O mapa do salão mostra cada mesa livre ou em atendimento e muda de cor quando a mesa fica muito tempo sem pedir (avisos configuráveis). Um pedido aberto pode ser movido de mesa pelo botão **Trocar mesa**, sem perder itens nem pagamentos.
+- **Caixa.** Abra o caixa no início do turno com fundo e operador. Os recebimentos passam a contar para aquele caixa, com sangria, suprimento e fechamento com conferência do dinheiro esperado versus o contado. O histórico guarda os últimos fechamentos.
+- **Estoque e CMV.** Cadastre ingredientes (custo por unidade, estoque e estoque mínimo) e monte a ficha técnica de cada prato. O sistema calcula o custo por prato, dá baixa automática no estoque a cada pedido entregue e alerta o que está abaixo do mínimo.
+- **Análise.** A aba **Análise** compara o período (hoje, 7, 30 ou 90 dias, ou datas livres) com o período anterior: vendas, ticket médio, cancelamentos, CMV e margem, tempos de fila, preparo e entrega (média, mediana e P90), mapa de movimento por dia e hora, ranking de produtos e histórico de pedidos, tudo com exportação em CSV.
 - **Faturamento.** Selecione o canal e as datas inicial e final. As vendas usam a data do pedido; os recebimentos, a data do lançamento. **Todos os canais** mostra as saídas gerais e o saldo do caixa. A exportação CSV usa os filtros aplicados.
+- **Configurações do painel.** Em **Configurações**, ajuste a meta de tempo do KDS, os avisos de mesa parada e as colunas do kanban, sem tocar em código.
 - **Gestão.** Edite produtos, fotos, preços, disponibilidade por canal, banners, mesas, taxa de entrega e dados da loja.
 
 ## Publicar
