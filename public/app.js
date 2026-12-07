@@ -50,6 +50,11 @@ function staffView() {
   if (matrixPanel) panels.refreshMatrix(matrixPanel).catch(error=>{ matrixPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
   const catalogPanel = document.querySelector('#catalog-panel');
   if (catalogPanel) panels.refreshCatalog(catalogPanel).catch(error=>{ catalogPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
+  for (const [id,refresh] of [['finance-panel','refreshFinance'],['purchasing-panel','refreshPurchasing'],['deliveries-panel','refreshDeliveries'],
+    ['customers-panel','refreshCustomers'],['reservations-panel','refreshReservations'],['team-panel','refreshTeam']]) {
+    const panel = document.querySelector('#'+id);
+    if (panel) panels[refresh](panel).catch(error=>{ panel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
+  }
 }
 const heading = (tag,title) => '<div><div class="eyebrow">'+escape(tag)+'</div><h2>'+escape(title)+'</h2></div>';
 const tracking = {orders:[],selected:null,controller:null};
@@ -258,6 +263,8 @@ function cart() {
     (delivery?field('Endereço completo com bairro','address','','required maxlength="300"'):'')+
     (flux && delivery?'<label>Forma de pagamento na entrega<select name="paymentPreference" required>'+
       operations.paymentOptions('Selecione')+'</select></label>':'')+
+    (flux?field('Cupom de desconto (opcional)','coupon','','maxlength="40" style="text-transform:uppercase"'):'')+
+    (flux && delivery?field('Cashback para usar (R$) · opcional','redeem','','type="number" min="0" step="0.01" inputmode="decimal"'):'')+
     '<label>Observações<textarea name="notes" rows="2" maxlength="500"></textarea></label>'+
     (delivery?'<div class="row bar"><span>Taxa de entrega</span>'+brl(fee)+'</div>':'')+
     (delivery && brand.deliveryMinimum && total-fee<brand.deliveryMinimum?'<p class="subtle">Adicione '+brl(brand.deliveryMinimum-total+fee)+' em produtos para atingir o pedido mínimo.</p>':'')+
@@ -288,7 +295,12 @@ function renderTracking(order, message='') {
     (order.table?' · Mesa '+escape(order.table):' · '+channels[order.channel])+' · '+dateLabel(order.created)+'</p>'+
     '<p role="status" class="tracking-state">'+statuses[order.status]+(message?' · '+escape(message):'')+'</p><ol class="steps">'+statusList+'</ol>'+
     '<details'+(showDetails?' open':'')+'><summary>Itens e total · '+brl(order.total)+'</summary>'+lines(order.items)+
-    (order.fee?'<div class="line"><span>Entrega</span>'+brl(order.fee)+'</div>':'')+'</details></article>';
+    (order.discount?'<div class="line"><span>Desconto'+(order.coupon?' · '+escape(order.coupon):'')+'</span>−'+brl(order.discount)+'</div>':'')+
+    (order.fee?'<div class="line"><span>Entrega</span>'+brl(order.fee)+'</div>':'')+'</details>'+
+    (order.pix?'<div class="pix-box"><img class="pix-qr" src="'+order.pix.qr+'" alt="QR Code Pix de '+attr(brl(order.total))+'">'+
+      '<p class="subtle">Pague '+brl(order.total)+' com Pix apontando a câmera do banco, ou copie o código:</p>'+
+      '<label class="pix-copy">Pix copia e cola<input readonly onclick="this.select()" value="'+attr(order.pix.payload)+'"></label></div>':'')+
+    '</article>';
   if (focusPicker) box.querySelector('#tracking-select')?.focus();
   if (focusDetails) box.querySelector('summary')?.focus();
 }
@@ -409,6 +421,7 @@ function unitForm(u = {}) {
     field('Nome','name',u.name,'required')+field('Endereço','address',u.address)+field('Horário','hours',u.hours)+
     field('Taxa de entrega (R$)','fee',(u.fee||0)/100,'type="number" min="0" step="0.01" required')+
     (flux?'':field('Link iFood','ifood',u.ifood,'type="url"'))+
+    (flux?field('Chave Pix da unidade (opcional)','pix',u.pix,'maxlength="140" placeholder="CPF, CNPJ, telefone, e-mail ou chave aleatória"'):'')+
     '<div class="checkboxes">'+checkbox('salon','Atendimento no salão',u.salon)+checkbox('delivery','Ativar delivery próprio',u.delivery)+'</div><button class="button">Salvar unidade</button><p class="error" role="alert"></p></form>';
 }
 function bannerForm() {
@@ -422,6 +435,24 @@ function bannerForm() {
       '<img class="promo-banner" src="'+bannerLink(data.unit,banner)+'" alt="" loading="lazy"><div class="row bar"><span>'+escape(banner.alt)+'</span>'+
       button('Remover','remove-banner','data-id="'+banner.id+'" aria-label="Remover banner: '+attr(banner.alt)+'"','outline mini')+'</div></article>').join('')+'</section>':'')+
     '</div>';
+}
+function couponForm() {
+  const coupons = data.coupons || [];
+  const edit = coupons.find(c=>c.id===state.editCoupon) || null;
+  return '<div class="stack"><form class="panel" data-form="coupon"><h3>'+(edit?'Editar cupom':'Criar cupom de desconto')+'</h3>'+
+    '<input type="hidden" name="id" value="'+(edit?.id||'')+'">'+
+    field('Código','code',edit?.code||'','required maxlength="40" style="text-transform:uppercase" placeholder="BEMVINDO10"')+
+    '<label>Tipo<select name="kind">'+opt('percent','Percentual (%)',edit?.kind)+opt('fixed','Valor fixo (R$)',edit?.kind)+'</select></label>'+
+    field('Valor','value',edit ? (edit.kind==='fixed' ? edit.value/100 : edit.value) : '','required type="number" min="1" step="0.01"')+
+    field('Pedido mínimo em produtos (R$)','minTotal',edit ? edit.min_total/100 : '0','type="number" min="0" step="0.01"')+
+    field('Validade (opcional)','until',edit?.until||'','type="date"')+
+    '<button class="button">'+(edit?'Salvar cupom':'Criar cupom')+'</button><p class="error" role="alert"></p></form>'+
+    (coupons.length?'<section class="panel"><h3>Cupons</h3>'+coupons.map(c=>'<div class="line"><span><strong>'+escape(c.code)+'</strong> · '+
+      (c.kind==='percent'?c.value+'%':brl(c.value))+(c.min_total?' · mínimo '+brl(c.min_total):'')+(c.until?' · até '+c.until.split('-').reverse().join('/'):'')+
+      '</span><div class="row"><span class="pill">'+(c.active?'Ativo':'Inativo')+'</span>'+
+      button(c.active?'Desativar':'Ativar','coupon-toggle','data-id="'+c.id+'"','outline mini')+
+      button('Editar','coupon-edit','data-id="'+c.id+'"','outline mini')+
+      button('Remover','coupon-remove','data-id="'+c.id+'"','outline mini')+'</div></div>').join('')+'</section>':'')+'</div>';
 }
 function productsForm() {
   const p = state.editProduct ? data.catalog.find(product=>product.id===state.editProduct) : null;
@@ -462,7 +493,13 @@ function staffContent() {
     '<div class="checkboxes">'+checkbox('kdsSound','Alerta sonoro de novo pedido ativado por padrão',data.panel?.kdsSound ?? true)+
     checkbox('kdsDelivered','Mostrar coluna de entregues no KDS',data.panel?.kdsDelivered ?? false)+'</div>'+
     '<button class="button">Salvar configurações do painel</button><p class="error" role="alert"></p></form>':'')+'</div>';
-  if (state.tab==='Promoções') return '<div class="compact">'+bannerForm()+'</div>';
+  if (state.tab==='Promoções') return '<div class="compact">'+bannerForm()+couponForm()+'</div>';
+  if (flux && state.tab==='Financeiro') return panels.finance();
+  if (flux && state.tab==='Compras') return panels.purchasing();
+  if (flux && state.tab==='Entregas') return panels.deliveries();
+  if (flux && state.tab==='Clientes') return panels.customers();
+  if (flux && state.tab==='Reservas') return panels.reservations();
+  if (flux && state.tab==='Equipe') return panels.team();
   if (orderTabs.includes(state.tab)) {
     const filter = state.tab==='Pedidos' && data.tables.length ? '<label class="table-filter">Filtrar por mesa<select id="table-filter">'+
       opt(0,flux?'Todas as mesas':'Todos os pedidos',state.tableFilter||0)+data.tables.map(t=>opt(t.id,'Mesa '+t.label,state.tableFilter)).join('')+'</select></label>' : '';
@@ -510,7 +547,13 @@ const staffSections = {
   Configurações:['Configurações','Edite endereço, horário, canais de atendimento e taxa de entrega.'],
   Unidades:['Unidades da rede','Todas as lojas, com acesso rápido ao painel de cada uma.'],
   Matriz:['Visão matriz','Faturamento, CMV e análise consolidada de todas as unidades.'],
-  Catálogo:['Catálogo central','Edite uma vez e replique para todas as unidades.']
+  Catálogo:['Catálogo central','Edite uma vez e replique para todas as unidades.'],
+  Financeiro:['Contas e DRE','Contas a pagar e receber, resultado do período e fluxo de caixa.'],
+  Compras:['Compras e fornecedores','Pedidos de compra, entrada no estoque e sugestão de reposição.'],
+  Entregas:['Entregadores','Distribua as entregas e faça o acerto do turno.'],
+  Clientes:['Clientes e fidelidade','Base de clientes, aniversários, cashback e clientes sumidos.'],
+  Reservas:['Reservas de mesa','Agenda do dia: confirmação, chegada e no-show.'],
+  Equipe:['Equipe e comissões','Garçons, comissão por venda e relatório do período.']
 };
 const navIcons = {
   Pedidos:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
@@ -529,7 +572,13 @@ const navIcons = {
   Garçom:'<path d="M4 17h16M6 17a6 6 0 0 1 12 0M12 11V9M10 9h4"/>',
   Unidades:'<path d="M4 21V8l5-4 5 4v13M14 12h6v9M2 21h20"/><path d="M7 12h.01M7 16h.01"/>',
   Matriz:'<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
-  Catálogo:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'
+  Catálogo:'<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>',
+  Financeiro:'<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 14l4-4 3 3 5-6"/>',
+  Compras:'<path d="M4 7h16l-1.5 12a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z"/><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4"/>',
+  Entregas:'<circle cx="12" cy="6" r="3"/><path d="M12 9v4M12 13l-4 7M12 13l4 7"/><path d="M7 17h4"/>',
+  Clientes:'<circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6"/><path d="M15.5 14.5c2.6.4 4.5 2.6 4.5 5.5"/>',
+  Reservas:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/>',
+  Equipe:'<circle cx="12" cy="7" r="3"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/><path d="M12 14v3M10.5 16h3"/>'
 };
 const navIcon = tab => '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(navIcons[tab]||'')+'</svg>';
 function staffNavigation(groups) {
@@ -565,12 +614,13 @@ async function refreshStaff(soft=false) {
     return;
   }
   const feats = new Set(data.features||[]);
-  const tabFeature = {KDS:'kds',Mesas:'mesas',Caixa:'caixa',Faturamento:'caixa',Estoque:'estoque','Análise':'analise','Promoções':'promocoes'};
+  const tabFeature = {KDS:'kds',Mesas:'mesas',Caixa:'caixa',Faturamento:'caixa',Estoque:'estoque','Análise':'analise','Promoções':'promocoes',
+    Compras:'compras',Entregas:'motoboys',Clientes:'crm',Reservas:'reservas',Equipe:'equipe',Financeiro:'financeiro'};
   const operatorTabs = new Set(['Pedidos','Delivery','Balcão','PDV','KDS','Mesas']);
   let groups = data.unit ? [
-    ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV','KDS']:[]),...(data.unit.salon?(flux?['Mesas']:['Garçom','Mesas']):[])]],
+    ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV','KDS']:[]),...(data.unit.salon?(flux?['Mesas','Reservas']:['Garçom','Mesas']):[])]],
     ['Loja',['Cardápio','Promoções']],
-    ['Gestão',[...(flux?['Caixa','Estoque','Análise']:[]),'Faturamento','Configurações']]
+    ['Gestão',[...(flux?['Caixa','Estoque','Compras','Análise']:[]),'Financeiro','Entregas','Clientes','Equipe','Faturamento','Configurações']]
   ] : [['Rede',['Unidades',...(feats.has('matriz')?['Matriz']:[]),...(feats.has('catalogo')?['Catálogo']:[])]]];
   groups = groups.map(([label,items])=>[label,items.filter(tab=>{
     if (data.role==='operador' && !operatorTabs.has(tab)) return false;
@@ -604,6 +654,25 @@ function renderRecipeLines(form) {
     const ing = ingredients.find(i=>i.id===l.ingredient) || {};
     return '<div class="line"><span>'+l.quantity+' '+(ing.measure||'')+' · '+escape(ing.name||'')+'</span><strong>'+brl((ing.cost||0)*l.quantity)+'</strong></div>';
   }).join('') : '<p class="subtle">Sem ingredientes na ficha.</p>';
+}
+function renderPurchaseLines(form) {
+  const panel = document.querySelector('#purchasing-panel');
+  const ingredients = JSON.parse(panel?.dataset.ingredients || '[]');
+  let lines = [];
+  try { lines = JSON.parse(form.elements.lines.value || '[]'); } catch {}
+  form.querySelector('#purchase-lines').innerHTML = lines.length ? lines.map(l=>{
+    const ing = ingredients.find(i=>i.id===l.ingredient) || {};
+    return '<div class="line"><span>'+l.quantity+' '+(ing.measure||'')+' · '+escape(ing.name||'')+'</span><strong>'+brl(Math.round(l.cost*100*l.quantity))+'</strong></div>';
+  }).join('') : '<p class="subtle">Sem itens na compra.</p>';
+}
+function fillPanelForm(panelId, dataset, idKey, id, formSelector, titleId, titlePrefix, mapFn) {
+  const panel = document.querySelector(panelId);
+  const row = JSON.parse(panel?.dataset[dataset] || '[]').find(x=>x.id===Number(id));
+  const form = document.querySelector(formSelector);
+  if (!row || !form) return false;
+  mapFn(form, row);
+  form.querySelector(titleId).textContent = titlePrefix+row.id;
+  return true;
 }
 document.addEventListener('click',async event=>{
   const target = event.target.closest('button[data-action], #top-order');
@@ -747,6 +816,124 @@ document.addEventListener('click',async event=>{
         '<p>Remover <strong>'+escape(ing.name)+'</strong>? A ficha técnica dos pratos que usam este ingrediente será ajustada.</p>'+
         '<button class="button">Confirmar remoção</button><p class="error" role="alert"></p></form>'});
     }
+    if (flux && action==='coupon-toggle') { await api(staffPath('coupon'),{toggle:true,id:Number(id)}); await refreshStaff(); notice('Cupom atualizado.'); }
+    if (flux && action==='coupon-remove') { await api(staffPath('coupon'),{remove:true,id:Number(id)}); state.editCoupon=0; await refreshStaff(); notice('Cupom removido.'); }
+    if (flux && action==='coupon-edit') {
+      state.editCoupon = Number(id);
+      document.querySelector('#staff-content').innerHTML = staffPage();
+      document.querySelector('[data-form="coupon"] input[name="code"]').focus();
+    }
+    if (flux && ['bill-pay','bill-reopen','bill-cancel','bill-remove'].includes(action)) {
+      await api(staffPath('bill'),{id:Number(id),action:action.replace('bill-','')});
+      panels.refreshFinance(document.querySelector('#finance-panel')).catch(()=>{});
+      notice('Conta atualizada.');
+    }
+    if (flux && action==='bill-kind') {
+      panels.fin.kind = target.dataset.kind;
+      panels.refreshFinance(document.querySelector('#finance-panel')).catch(()=>{});
+    }
+    if (flux && action==='bill-edit') {
+      if (fillPanelForm('#finance-panel','bills','id',id,'[data-form="bill"]','#bill-form-title','Editar conta #',(form,b)=>{
+        form.elements.id.value=b.id; form.elements.kind.value=b.kind; form.elements.description.value=b.description;
+        form.elements.amount.value=(b.amount/100).toFixed(2); form.elements.due.value=b.due; form.elements.category.value=b.category;
+      })) document.querySelector('[data-form="bill"] input[name="description"]').focus();
+    }
+    if (flux && ['purchase-receive','purchase-cancel','purchase-remove'].includes(action)) {
+      await api(staffPath('purchase'),{id:Number(id),action:action.replace('purchase-','')});
+      panels.refreshPurchasing(document.querySelector('#purchasing-panel')).catch(()=>{});
+      notice(action==='purchase-receive'?'Compra recebida no estoque.':'Compra atualizada.');
+    }
+    if (flux && action==='purchase-line-add') {
+      const form = target.closest('form');
+      const ingredient = Number(form.elements.ingredient.value);
+      const quantity = Number(form.elements.quantity.value);
+      const cost = Number(form.elements.cost.value);
+      if (!ingredient || !(quantity>0) || !(cost>=0)) { notice('Selecione o ingrediente, a quantidade e o custo.'); return; }
+      let lines = [];
+      try { lines = JSON.parse(form.elements.lines.value || '[]'); } catch {}
+      if (lines.some(l=>l.ingredient===ingredient)) { notice('Ingrediente já está na compra.'); return; }
+      lines.push({ingredient,quantity,cost});
+      form.elements.lines.value = JSON.stringify(lines);
+      form.elements.quantity.value = ''; form.elements.cost.value = '';
+      renderPurchaseLines(form);
+    }
+    if (flux && action==='purchase-line-clear') {
+      const form = target.closest('form');
+      form.elements.lines.value = '[]';
+      renderPurchaseLines(form);
+    }
+    if (flux && action==='purchase-edit') {
+      const panel = document.querySelector('#purchasing-panel');
+      const p = JSON.parse(panel?.dataset.purchases || '[]').find(x=>x.id===Number(id));
+      const form = document.querySelector('[data-form="purchase"]');
+      if (!p || !form || p.status!=='open') return;
+      form.elements.id.value = p.id;
+      form.elements.supplier.value = p.supplier || '';
+      form.elements.notes.value = p.notes;
+      form.elements.lines.value = JSON.stringify(p.items.map(i=>({ingredient:i.ingredient,quantity:i.quantity,cost:i.cost/100})));
+      renderPurchaseLines(form);
+      form.querySelector('#purchase-form-title').textContent = 'Editar compra #'+p.id;
+      form.scrollIntoView();
+    }
+    if (flux && action==='supplier-edit') {
+      if (fillPanelForm('#purchasing-panel','suppliers','id',id,'[data-form="supplier"]','#supplier-form-title','Editar fornecedor #',(form,s)=>{
+        form.elements.id.value=s.id; form.elements.name.value=s.name; form.elements.contact.value=s.contact; form.elements.phone.value=s.phone;
+      })) document.querySelector('[data-form="supplier"] input[name="name"]').focus();
+    }
+    if (flux && action==='supplier-remove') {
+      await api(staffPath('supplier'),{remove:true,id:Number(id)});
+      panels.refreshPurchasing(document.querySelector('#purchasing-panel')).catch(()=>{});
+      notice('Fornecedor removido.');
+    }
+    if (flux && action==='driver-edit') {
+      if (fillPanelForm('#deliveries-panel','drivers','id',id,'[data-form="driver"]','#driver-form-title','Editar entregador #',(form,x)=>{
+        form.elements.id.value=x.id; form.elements.name.value=x.name; form.elements.phone.value=x.phone; form.elements.active.checked=!!x.active;
+      })) document.querySelector('[data-form="driver"] input[name="name"]').focus();
+    }
+    if (flux && action==='driver-remove') {
+      await api(staffPath('driver'),{remove:true,id:Number(id)});
+      panels.refreshDeliveries(document.querySelector('#deliveries-panel')).catch(()=>{});
+      notice('Entregador removido.');
+    }
+    if (flux && action==='customer-filter') {
+      panels.crm.filter = target.dataset.filter;
+      panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
+    }
+    if (flux && action==='customer-edit') {
+      const panel = document.querySelector('#customers-panel');
+      const c = JSON.parse(panel?.dataset.customers || '[]').find(x=>x.id===Number(id));
+      if (!c) return;
+      show({title:'Editar cliente',content:'<form data-form="customer"><input type="hidden" name="id" value="'+c.id+'">'+
+        field('Nome','name',c.name,'required maxlength="80"')+
+        field('Aniversário (MM-DD)','birthday',c.birthday,'maxlength="5" placeholder="04-12" pattern="(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"')+
+        '<button class="button">Salvar cliente</button><p class="error" role="alert"></p></form>'});
+    }
+    if (flux && ['reservation-seated','reservation-cancelled','reservation-noshow','reservation-confirmed'].includes(action)) {
+      await api(staffPath('reservation'),{id:Number(id),status:action.replace('reservation-','')});
+      panels.refreshReservations(document.querySelector('#reservations-panel')).catch(()=>{});
+      notice('Reserva atualizada.');
+    }
+    if (flux && action==='reservation-edit') {
+      const panel = document.querySelector('#reservations-panel');
+      const r = JSON.parse(panel?.dataset.reservations || '[]').find(x=>x.id===Number(id));
+      const form = document.querySelector('[data-form="reservation"]');
+      if (!r || !form) return;
+      form.elements.id.value=r.id; form.elements.customer.value=r.customer; form.elements.phone.value=r.phone;
+      form.elements.party.value=r.party; form.elements.starts.value=r.starts; form.elements.tableId.value=r.table_id||'';
+      form.elements.notes.value=r.notes;
+      form.querySelector('#reservation-form-title').textContent = 'Editar reserva #'+r.id;
+      form.elements.customer.focus();
+    }
+    if (flux && action==='waiter-edit') {
+      if (fillPanelForm('#team-panel','waiters','id',id,'[data-form="waiter"]','#waiter-form-title','Editar garçom #',(form,x)=>{
+        form.elements.id.value=x.id; form.elements.name.value=x.name; form.elements.commission.value=x.commission; form.elements.active.checked=!!x.active;
+      })) document.querySelector('[data-form="waiter"] input[name="name"]').focus();
+    }
+    if (flux && action==='waiter-remove') {
+      await api(staffPath('waiter'),{remove:true,id:Number(id)});
+      await refreshStaff();
+      notice('Garçom removido.');
+    }
     if (flux && action==='recipe-add') {
       const form = target.closest('form');
       const ingredient = Number(form.elements.ingredient.value);
@@ -838,7 +1025,8 @@ document.addEventListener('submit',async event=>{
   try {
     if (kind==='login') { await api('login',{...input,slug}); await refreshStaff(); }
     if (kind==='checkout') {
-      const result = await api('orders',{...input,unit:state.unit,channel:tableToken?'table':'delivery',tableToken,
+      const result = await api('orders',{...input,coupon:input.coupon||'',redeem:Math.round(Number(input.redeem||0)*100),
+        unit:state.unit,channel:tableToken?'table':'delivery',tableToken,
         items:[...state.cart].map(([id,quantity])=>({id,quantity,choice:input['choice'+id]}))});
       const entry = {id:result.id,token:result.trackingToken || result.token};
       tracking.orders.unshift(entry);
@@ -943,6 +1131,79 @@ document.addEventListener('submit',async event=>{
         price:input.price===''?null:Math.round(Number(input.price)*100),applyAll:!!input.applyAll});
       panels.refreshCatalog(document.querySelector('#catalog-panel')).catch(()=>{});
       notice('Produto atualizado na rede.');
+    }
+    if (flux && kind==='coupon') {
+      await api(staffPath('coupon'),{id:input.id?Number(input.id):undefined,code:input.code,kind:input.kind,
+        value:input.kind==='fixed'?Math.round(Number(input.value)*100):Number(input.value),
+        minTotal:Math.round(Number(input.minTotal||0)*100),until:input.until||''});
+      state.editCoupon=0; await refreshStaff(); notice('Cupom salvo.');
+    }
+    if (flux && kind==='customer') {
+      await api(staffPath('customer'),{id:Number(input.id),name:input.name,birthday:input.birthday});
+      modal.close();
+      panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
+      notice('Cliente salvo.');
+    }
+    if (flux && kind==='loyalty') {
+      await api(staffPath('panel'),{loyalty:Number(input.loyalty)});
+      panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
+      notice('Cashback atualizado.');
+    }
+    if (flux && kind==='bill') {
+      await api(staffPath('bill'),{id:input.id?Number(input.id):undefined,kind:input.kind,description:input.description,
+        amount:Math.round(Number(input.amount)*100),due:input.due,category:input.category});
+      panels.refreshFinance(document.querySelector('#finance-panel')).catch(()=>{});
+      notice('Conta salva.');
+    }
+    if (flux && kind==='dre-period') {
+      panels.fin.from=input.from; panels.fin.to=input.to;
+      panels.refreshFinance(document.querySelector('#finance-panel')).catch(()=>{});
+    }
+    if (flux && kind==='supplier') {
+      await api(staffPath('supplier'),{id:input.id?Number(input.id):undefined,name:input.name,contact:input.contact,phone:input.phone});
+      panels.refreshPurchasing(document.querySelector('#purchasing-panel')).catch(()=>{});
+      notice('Fornecedor salvo.');
+    }
+    if (flux && kind==='purchase') {
+      let lines = [];
+      try { lines = JSON.parse(input.lines || '[]'); } catch {}
+      await api(staffPath('purchase'),{id:input.id?Number(input.id):undefined,supplier:Number(input.supplier)||null,
+        notes:input.notes,items:lines.map(l=>({ingredient:l.ingredient,quantity:l.quantity,cost:Math.round(l.cost*100)}))});
+      panels.refreshPurchasing(document.querySelector('#purchasing-panel')).catch(()=>{});
+      notice('Compra salva.');
+    }
+    if (flux && kind==='driver') {
+      await api(staffPath('driver'),{id:input.id?Number(input.id):undefined,name:input.name,phone:input.phone,active:!!input.active});
+      panels.refreshDeliveries(document.querySelector('#deliveries-panel')).catch(()=>{});
+      notice('Entregador salvo.');
+    }
+    if (flux && kind==='assign-driver') {
+      await api(staffPath('assign-driver'),{order:Number(input.order),driver:Number(input.driver)||null,fee:Math.round(Number(input.fee||0)*100)});
+      panels.refreshDeliveries(document.querySelector('#deliveries-panel')).catch(()=>{});
+      notice('Entrega atribuída.');
+    }
+    if (flux && kind==='settlement') {
+      panels.del.from=input.from; panels.del.to=input.to;
+      panels.refreshDeliveries(document.querySelector('#deliveries-panel')).catch(()=>{});
+    }
+    if (flux && kind==='reservation') {
+      await api(staffPath('reservation'),{id:input.id?Number(input.id):undefined,customer:input.customer,phone:input.phone,
+        party:Number(input.party),starts:input.starts,tableId:Number(input.tableId)||null,notes:input.notes});
+      panels.refreshReservations(document.querySelector('#reservations-panel')).catch(()=>{});
+      notice('Reserva salva.');
+    }
+    if (flux && kind==='reservation-day') {
+      panels.resv.day=input.day;
+      panels.refreshReservations(document.querySelector('#reservations-panel')).catch(()=>{});
+    }
+    if (flux && kind==='waiter') {
+      await api(staffPath('waiter'),{id:input.id?Number(input.id):undefined,name:input.name,active:!!input.active,commission:Number(input.commission||0)});
+      await refreshStaff();
+      notice('Garçom salvo.');
+    }
+    if (flux && kind==='commissions') {
+      panels.teamState.from=input.from; panels.teamState.to=input.to;
+      panels.refreshTeam(document.querySelector('#team-panel')).catch(()=>{});
     }
     if (flux && kind==='analytics') {
       panels.setAnalytics(input);
