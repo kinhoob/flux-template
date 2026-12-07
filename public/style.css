@@ -342,3 +342,10 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .data-table { width:100%; border-collapse:collapse; margin:.5rem 0; }
 .data-table th, .data-table td { text-align:left; padding:.45rem .5rem; border-bottom:1px solid rgba(0,0,0,.08); }
 .data-table th { font-size:.8rem; text-transform:uppercase; letter-spacing:.03em; opacity:.7; }
+
+.rating-box{border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem}
+.rating-box .stars{color:var(--accent);font-size:1.4rem;letter-spacing:.1em;margin:.2rem 0}
+.stars-picker{display:flex;gap:.25rem;margin:.2rem 0 .6rem}
+.stars-picker .star{background:none;border:0;color:var(--muted);cursor:pointer;font-size:1.8rem;line-height:1;padding:.15rem}
+.stars-picker .star.on{color:var(--accent)}
+.stars-picker .star:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:.25rem}
