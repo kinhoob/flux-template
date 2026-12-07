@@ -242,6 +242,64 @@ CREATE TABLE IF NOT EXISTS cash_moves (
   created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `);
+await exec(`
+CREATE TABLE IF NOT EXISTS suppliers (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '', phone TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(unit,name)
+);
+CREATE TABLE IF NOT EXISTS purchases (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  supplier INTEGER REFERENCES suppliers(id), status TEXT NOT NULL DEFAULT 'open',
+  total INTEGER NOT NULL DEFAULT 0, notes TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, received TEXT
+);
+CREATE TABLE IF NOT EXISTS purchase_items (
+  purchase INTEGER NOT NULL REFERENCES purchases(id), ingredient INTEGER NOT NULL,
+  quantity REAL NOT NULL, cost INTEGER NOT NULL, PRIMARY KEY(purchase,ingredient)
+);
+CREATE TABLE IF NOT EXISTS bills (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  kind TEXT NOT NULL, description TEXT NOT NULL, amount INTEGER NOT NULL,
+  due TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', paid TEXT,
+  category TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS drivers (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1,
+  UNIQUE(unit,name)
+);
+CREATE TABLE IF NOT EXISTS coupons (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  code TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'percent', value INTEGER NOT NULL,
+  min_total INTEGER NOT NULL DEFAULT 0, until TEXT NOT NULL DEFAULT '',
+  active INTEGER NOT NULL DEFAULT 1, UNIQUE(unit,code)
+);
+CREATE TABLE IF NOT EXISTS customers (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  phone TEXT NOT NULL, name TEXT NOT NULL, birthday TEXT NOT NULL DEFAULT '',
+  points INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(unit,phone)
+);
+CREATE TABLE IF NOT EXISTS reservations (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  table_id INTEGER REFERENCES tables(id), customer TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+  party INTEGER NOT NULL DEFAULT 2, starts TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'confirmed',
+  notes TEXT NOT NULL DEFAULT '', created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS waiters (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, commission INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(unit,name)
+);
+`);
+for (const [column,definition] of [['driver','INTEGER'],['driver_fee','INTEGER NOT NULL DEFAULT 0'],
+  ['customer_id','INTEGER'],['coupon',"TEXT NOT NULL DEFAULT ''"],['discount','INTEGER NOT NULL DEFAULT 0'],
+  ['redeemed','INTEGER NOT NULL DEFAULT 0'],['waiter','INTEGER']])
+  if (!(await sql("SELECT name FROM pragma_table_info('orders') WHERE name='"+column+"'").get()))
+    await exec('ALTER TABLE orders ADD COLUMN '+column+' '+definition);
+if (!(await sql("SELECT name FROM pragma_table_info('units') WHERE name='pix'").get()))
+  await exec("ALTER TABLE units ADD COLUMN pix TEXT NOT NULL DEFAULT ''");
 if (!(await sql('SELECT id FROM units LIMIT 1').get()) && config('SEED') !== '0') {
   await transaction(async () => {
     if ((await sql('SELECT id FROM units LIMIT 1').get())) return;
@@ -269,7 +327,7 @@ if ([...credentials.values()].some(v=>!['operador','gerente'].includes(v.papel))
 const managerPassword = config('MANAGER_PASSWORD') || null;
 if (managerPassword!==null && (managerPassword.length<12 || managerPassword.length>256 || managerPassword.trim()!==managerPassword || passwords.includes(managerPassword)))
   throw Error('Defina FLUX_MANAGER_PASSWORD distinta das senhas das unidades, de 12 a 256 caracteres.');
-const allFeatures = ['kds','mesas','caixa','financeiro','estoque','analise','promocoes','matriz','catalogo'];
+const allFeatures = ['kds','mesas','caixa','financeiro','estoque','analise','promocoes','matriz','catalogo','compras','motoboys','crm','reservas','equipe'];
 const configuredFeatures = (config('FEATURES') || '').split(',').map(f=>f.trim()).filter(Boolean);
 const unknownFeature = configuredFeatures.find(f=>!allFeatures.includes(f));
 if (unknownFeature) throw Error('Função desconhecida em FLUX_FEATURES: '+unknownFeature+'. Opções: '+allFeatures.join(', '));
@@ -281,7 +339,14 @@ const featureRoutes = {
   'GET /api/staff/inventory':'estoque','POST /api/staff/ingredient':'estoque','POST /api/staff/stock':'estoque','POST /api/staff/recipe':'estoque',
   'GET /api/staff/analytics':'analise',
   'POST /api/staff/banner':'promocoes','POST /api/staff/panel':'promocoes',
-  'GET /api/staff/matrix':'matriz','GET /api/staff/catalog':'catalogo','POST /api/staff/catalog-save':'catalogo'
+  'GET /api/staff/matrix':'matriz','GET /api/staff/catalog':'catalogo','POST /api/staff/catalog-save':'catalogo',
+  'GET /api/staff/bills':'financeiro','POST /api/staff/bill':'financeiro','GET /api/staff/dre':'financeiro','GET /api/staff/cashflow':'financeiro',
+  'GET /api/staff/purchases':'compras','POST /api/staff/supplier':'compras','POST /api/staff/purchase':'compras',
+  'GET /api/staff/drivers':'motoboys','POST /api/staff/driver':'motoboys','POST /api/staff/assign-driver':'motoboys','GET /api/staff/settlement':'motoboys',
+  'GET /api/staff/customers':'crm','POST /api/staff/customer':'crm',
+  'POST /api/staff/coupon':'promocoes',
+  'GET /api/staff/reservations':'reservas','POST /api/staff/reservation':'reservas',
+  'GET /api/staff/waiters':'equipe','POST /api/staff/waiter':'equipe','GET /api/staff/commissions':'equipe'
 };
 const operatorAllowed = new Set(['GET /api/staff','POST /api/staff/status','POST /api/staff/payment','POST /api/staff/order','POST /api/staff/move-table']);
 const orderStreams = new Map();
@@ -312,7 +377,8 @@ async function panelSettings() {
     kdsSound: map['panel.kdsSound'] !== '0',
     kdsDelivered: map['panel.kdsDelivered'] === '1',
     tableWarn: Math.min(240,Math.max(5,Number(map['panel.tableWarn'])||30)),
-    tableAlert: Math.min(480,Math.max(5,Number(map['panel.tableAlert'])||60))
+    tableAlert: Math.min(480,Math.max(5,Number(map['panel.tableAlert'])||60)),
+    loyalty: Math.min(20,Math.max(0,Number(map['panel.loyalty'])||0))
   };
 }
 async function cashTotals(sessionId, initial) {
@@ -344,6 +410,20 @@ function link(value, ifood = false) {
   check(url.protocol === 'https:' && (!ifood || /(^|\.)ifood\.com\.br$/.test(url.hostname)), 'Informe um link HTTPS válido.');
   return url.href;
 }
+function pixPayload(key, name, city, amount, txid) {
+  const emv = (id, value) => id + String(value.length).padStart(2,'0') + value;
+  const plain = (value, max) => String(value).normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/[^A-Za-z0-9 ]/g,'').trim().slice(0,max) || 'Loja';
+  const payload = emv('00','01') + emv('26', emv('00','br.gov.bcb.pix') + emv('01', key)) +
+    emv('52','0000') + emv('53','986') + (amount>0 ? emv('54',(amount/100).toFixed(2)) : '') +
+    emv('58','BR') + emv('59',plain(name,25)) + emv('60',plain(city,15)) +
+    emv('62', emv('05', String(txid).replace(/[^A-Za-z0-9]/g,'').slice(0,25) || 'FLUX')) + '6304';
+  let crc = 0xFFFF;
+  for (const byte of Buffer.from(payload,'utf8')) {
+    crc ^= byte << 8;
+    for (let bit = 0; bit < 8; bit++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF;
+  }
+  return payload + crc.toString(16).toUpperCase().padStart(4,'0');
+}
 async function body(req, limit=64000) {
   let data = '';
   for await (const chunk of req) { data += chunk; check(data.length <= limit, 'Conteúdo muito grande.', 413); }
@@ -374,11 +454,17 @@ const tableByToken = async (key) => (await sql('SELECT * FROM tables WHERE token
 const orderItems = async (id) => (await sql('SELECT name,price,quantity,image FROM order_items WHERE order_id=? ORDER BY product').all(id));
 async function publicOrder(order) {
   check(order,'Pedido não encontrado.',404);
-  const unit = (await sql('SELECT name FROM units WHERE id=?').get(order.unit));
+  const unit = (await sql('SELECT name,pix FROM units WHERE id=?').get(order.unit));
   const table = order.table_id ? (await sql('SELECT label FROM tables WHERE id=?').get(order.table_id)) : null;
+  let pix = null;
+  if (order.payment_preference === 'pix' && unit.pix && order.status !== 'cancelled') {
+    const payload = pixPayload(unit.pix, unit.name, brand.city || 'Brasil', order.total, 'FLUX'+order.id);
+    pix = {payload, qr: await QRCode.toDataURL(payload, {margin: 2, width: 220})};
+  }
   return {
     id: order.id, status: order.status, total: order.total, fee: order.fee, channel: order.channel,
     customer: order.customer, unit: unit.name, table: table?.label ?? null, created: order.created, items: await orderItems(order.id),
+    discount: (order.discount || 0) + (order.redeemed || 0), coupon: order.coupon || '', pix,
     events: (await sql('SELECT status,time FROM events WHERE order_id=? ORDER BY id').all(order.id))
   };
 }
@@ -438,9 +524,40 @@ async function createOrder(input, staffUnit) {
       check(total-unit.fee>=brand.deliveryMinimum,'Pedido mínimo de R$ '+(brand.deliveryMinimum/100).toFixed(2).replace('.',',')+' em produtos para delivery.');
     const preference = clean(input.paymentPreference,20);
     check(!preference || paymentMethods.has(preference),'Forma de pagamento inválida.');
+    const itemsTotal = total - (channel === 'delivery' ? unit.fee : 0);
+    let discount = 0, couponCode = '';
+    const code = clean(input.coupon,40).toUpperCase();
+    if (code) {
+      const coupon = (await sql('SELECT * FROM coupons WHERE unit=? AND code=? AND active=1').get(unit.id,code));
+      const today = new Date().toISOString().slice(0,10);
+      check(coupon && (!coupon.until || coupon.until >= today),'Cupom inválido ou vencido.');
+      check(itemsTotal >= coupon.min_total,'Este cupom pede pedido mínimo de R$ '+(coupon.min_total/100).toFixed(2).replace('.',',')+' em produtos.');
+      discount = coupon.kind === 'percent' ? Math.round(itemsTotal*coupon.value/100) : Math.min(coupon.value,itemsTotal);
+      couponCode = code;
+    }
+    let customerId = null, redeemed = 0;
+    if (phone && features.has('crm')) {
+      await sql('INSERT INTO customers (unit,phone,name) VALUES (?,?,?) ON CONFLICT(unit,phone) DO UPDATE SET name=excluded.name')
+        .run(unit.id,phone,customer);
+      customerId = (await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id,phone)).id;
+    }
+    const wantRedeem = Math.trunc(Number(input.redeem) || 0);
+    if (wantRedeem > 0) {
+      check(customerId,'Informe o telefone para usar o cashback.');
+      const balance = (await sql('SELECT points FROM customers WHERE id=?').get(customerId)).points;
+      redeemed = Math.min(wantRedeem,balance,itemsTotal-discount);
+      check(redeemed > 0,'Sem saldo de cashback para usar.');
+      await sql('UPDATE customers SET points=points-? WHERE id=?').run(redeemed,customerId);
+    }
+    total -= discount + redeemed;
+    let waiterId = null;
+    if (staffUnit && input.waiter && features.has('equipe')) {
+      waiterId = integer(input.waiter,1,1e9);
+      check((await sql('SELECT id FROM waiters WHERE id=? AND unit=? AND active=1').get(waiterId,unit.id)),'Garçom não encontrado.',404);
+    }
     const key = token();
-    const {lastInsertRowid:id} = await sql('INSERT INTO orders (token,unit,table_id,channel,customer,address,phone,notes,total,fee) VALUES (?,?,?,?,?,?,?,?,?,?)')
-      .run(key,unit.id,table?.id ?? null,channel,customer,address,phone,clean(input.notes,500),total,channel === 'delivery' ? unit.fee : 0);
+    const {lastInsertRowid:id} = await sql('INSERT INTO orders (token,unit,table_id,channel,customer,address,phone,notes,total,fee,coupon,discount,customer_id,redeemed,waiter) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+      .run(key,unit.id,table?.id ?? null,channel,customer,address,phone,clean(input.notes,500),total,channel === 'delivery' ? unit.fee : 0,couponCode,discount,customerId,redeemed,waiterId);
     for (const item of selected.values()) await sql('INSERT INTO order_items (order_id,product,name,price,quantity,image) VALUES (?,?,?,?,?,?)')
       .run(id,item.id,item.name,item.price,item.quantity,item.image);
     (await sql("INSERT INTO events (order_id,status) VALUES (?,'received')").run(id));
@@ -658,7 +775,7 @@ export async function handleRequest(req,res) {
       if (!unit) return respond(res,{units:await units(),manager,role:session.role,features:[...features]});
       const tables = (await sql('SELECT * FROM tables WHERE unit=? ORDER BY label').all(unit.id));
       const rows = await sql(`SELECT o.id,o.table_id,o.channel,o.customer,o.address,o.phone,o.notes,o.total,o.fee,o.status,o.created,t.label AS table_label
-        ,o.payment_preference
+        ,o.payment_preference,o.discount,o.redeemed,o.coupon
         FROM orders o LEFT JOIN tables t ON t.id=o.table_id WHERE o.unit=? ORDER BY o.id DESC`).all(unit.id);
       const items = await sql(`SELECT i.order_id,i.name,i.price,i.quantity,i.image FROM order_items i
         JOIN orders o ON o.id=i.order_id WHERE o.unit=? ORDER BY i.product`).all(unit.id);
@@ -679,19 +796,23 @@ export async function handleRequest(req,res) {
           lastMinutes: last ? Math.max(0,Math.floor((now-Date.parse(last.created.replace(' ','T')+'Z'))/60000)) : null};
       }
       const cash = await sql('SELECT * FROM cash_sessions WHERE unit=? AND closed IS NULL').get(unit.id);
-      return respond(res,{unit,tables,tableStatus,orders,stats,products,catalog:products,manager,role:session.role,features:[...features],banners:await bannersFor(unit.id),panel:await panelSettings(),cash:cash||null,...finance});
+      const coupons = features.has('promocoes') ? await sql('SELECT * FROM coupons WHERE unit=? ORDER BY code').all(unit.id) : [];
+      const waiters = features.has('equipe') ? await sql('SELECT * FROM waiters WHERE unit=? ORDER BY name').all(unit.id) : [];
+      return respond(res,{unit,tables,tableStatus,orders,stats,products,catalog:products,manager,role:session.role,features:[...features],banners:await bannersFor(unit.id),panel:await panelSettings(),cash:cash||null,coupons,waiters,...finance});
     }
     if (post && path === '/api/staff/unit') {
       const input = await body(req);
       const name = required(input.name,'o nome da unidade',80);
+      const pix = clean(input.pix,140);
+      check(!pix || /^[^\s]{5,140}$/.test(pix),'Chave Pix inválida.');
       const values = [name,clean(input.address,240),clean(input.hours,120),Number(input.salon === true),
-        Number(input.delivery === true),integer(input.fee,0,100000),link(input.ifood,true)];
+        Number(input.delivery === true),integer(input.fee,0,100000),link(input.ifood,true),pix];
       check(input.salon || input.delivery,'Selecione pelo menos um canal.');
-      if (unit) (await sql('UPDATE units SET name=?,address=?,hours=?,salon=?,delivery=?,fee=?,ifood=? WHERE id=?').run(...values,unit.id));
+      if (unit) (await sql('UPDATE units SET name=?,address=?,hours=?,salon=?,delivery=?,fee=?,ifood=?,pix=? WHERE id=?').run(...values,unit.id));
       else {
         const slug = slugify(name);
         check(slug,'Informe um nome com letras ou números.');
-        (await sql('INSERT INTO units (slug,name,address,hours,salon,delivery,fee,ifood) VALUES (?,?,?,?,?,?,?,?)').run(slug,...values));
+        (await sql('INSERT INTO units (slug,name,address,hours,salon,delivery,fee,ifood,pix) VALUES (?,?,?,?,?,?,?,?,?)').run(slug,...values));
       }
       return respond(res,{ok:true});
     }
@@ -746,6 +867,17 @@ export async function handleRequest(req,res) {
         check(next && next === input.status,'O pedido já mudou de etapa.',409);
         (await sql('UPDATE orders SET status=? WHERE id=?').run(next,id));
         (await sql('INSERT INTO events (order_id,status) VALUES (?,?)').run(id,next));
+        if (next==='cancelled') {
+          const refunded = (await sql('SELECT customer_id,redeemed FROM orders WHERE id=?').get(id));
+          if (refunded?.redeemed && refunded.customer_id)
+            await sql('UPDATE customers SET points=points+? WHERE id=?').run(refunded.redeemed,refunded.customer_id);
+        }
+        if (next==='delivered') {
+          const sale = (await sql('SELECT customer_id,total FROM orders WHERE id=?').get(id));
+          const pct = Number((await sql("SELECT value FROM settings WHERE name='panel.loyalty'").get())?.value || 0);
+          if (sale?.customer_id && pct>0 && features.has('crm'))
+            await sql('UPDATE customers SET points=points+? WHERE id=?').run(Math.round(sale.total*pct/100),sale.customer_id);
+        }
         if (next==='delivered') {
           const lines = await sql(`SELECT r.ingredient, SUM(r.quantity*i.quantity) AS used FROM order_items i
             JOIN recipes r ON r.product=i.product WHERE i.order_id=? GROUP BY r.ingredient`).all(id);
@@ -792,16 +924,20 @@ export async function handleRequest(req,res) {
     }
     if (post && path === '/api/staff/panel') {
       const input = await body(req);
-      const entries = {
-        'panel.kdsTarget': integer(input.kdsTarget ?? 20, 5, 180),
-        'panel.kdsSound': input.kdsSound === false ? '0' : '1',
-        'panel.kdsDelivered': input.kdsDelivered === true ? '1' : '0',
-        'panel.tableWarn': integer(input.tableWarn ?? 30, 5, 240),
-        'panel.tableAlert': integer(input.tableAlert ?? 60, 5, 480)
-      };
-      check(entries['panel.tableWarn'] <= entries['panel.tableAlert'],'O aviso da mesa deve ser menor que o alerta.');
+      const current = await panelSettings();
+      const entries = {};
+      if (input.kdsTarget !== undefined) entries['panel.kdsTarget'] = integer(input.kdsTarget, 5, 180);
+      if (input.kdsSound !== undefined) entries['panel.kdsSound'] = input.kdsSound === false ? '0' : '1';
+      if (input.kdsDelivered !== undefined) entries['panel.kdsDelivered'] = input.kdsDelivered === true ? '1' : '0';
+      if (input.tableWarn !== undefined) entries['panel.tableWarn'] = integer(input.tableWarn, 5, 240);
+      if (input.tableAlert !== undefined) entries['panel.tableAlert'] = integer(input.tableAlert, 5, 480);
+      if (input.loyalty !== undefined) entries['panel.loyalty'] = String(integer(input.loyalty, 0, 20));
+      const warn = Number(entries['panel.tableWarn'] ?? current.tableWarn);
+      const alert = Number(entries['panel.tableAlert'] ?? current.tableAlert);
+      check(warn <= alert,'O aviso da mesa deve ser menor que o alerta.');
+      check(Object.keys(entries).length,'Nada para salvar.');
       for (const [name,value] of Object.entries(entries))
-        await sql('INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(name,value);
+        await sql('INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(name,String(value));
       return respond(res,{ok:true});
     }
     if (post && path === '/api/staff/move-table') {
@@ -1056,6 +1192,330 @@ export async function handleRequest(req,res) {
         return respond(res, csv, 'text/csv; charset=utf-8');
       }
       return respond(res, result);
+    }
+    const dateRange = () => {
+      const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+      const from = q.get('from')||'', to = q.get('to')||'';
+      check(dateRe.test(from) && dateRe.test(to) && from<=to,'Período inválido.');
+      const days = Math.round((Date.parse(to)-Date.parse(from))/864e5)+1;
+      check(days>=1 && days<=93,'Selecione no máximo 93 dias.');
+      const tzMin = Math.max(-840, Math.min(840, Math.trunc(Number(q.get('tz'))||0)));
+      const loc = (tzMin>0 ? '-' : '+') + Math.abs(tzMin) + ' minutes';
+      return {from,to,loc};
+    };
+    if (get && path === '/api/staff/bills') {
+      const kind = q.get('kind') === 'receive' ? 'receive' : 'pay';
+      const status = ['open','paid','cancelled'].includes(q.get('status')) ? q.get('status') : '';
+      const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+      const from = q.get('from')||'', to = q.get('to')||'';
+      check((!from || dateRe.test(from)) && (!to || dateRe.test(to)) && (!from || !to || from<=to),'Período inválido.');
+      const bills = await sql(`SELECT * FROM bills WHERE unit=? AND kind=?
+        AND (?='' OR status=?) AND (?='' OR due>=?) AND (?='' OR due<=?)
+        ORDER BY CASE status WHEN 'open' THEN 0 WHEN 'paid' THEN 1 ELSE 2 END, due`).all(unit.id,kind,status,status,from,from,to,to);
+      const totals = await sql('SELECT kind,status,COALESCE(SUM(amount),0) AS total,COUNT(*) AS count FROM bills WHERE unit=? GROUP BY kind,status').all(unit.id);
+      return respond(res,{bills,totals});
+    }
+    if (post && path === '/api/staff/bill') {
+      const input = await body(req);
+      const id = input.id ? integer(input.id,1,1e9) : null;
+      const action = clean(input.action,20) || 'save';
+      if (['pay','reopen','cancel','remove'].includes(action)) {
+        const bill = await sql('SELECT * FROM bills WHERE id=? AND unit=?').get(id,unit.id);
+        check(bill,'Conta não encontrada.',404);
+        if (action==='remove') {
+          check(bill.status!=='paid','Conta paga não pode ser removida.',409);
+          await sql('DELETE FROM bills WHERE id=?').run(id);
+        } else if (action==='pay') {
+          check(bill.status==='open','A conta não está aberta.',409);
+          await sql('UPDATE bills SET status=?, paid=? WHERE id=?').run('paid',new Date().toISOString().slice(0,10),id);
+        } else if (action==='cancel') {
+          check(bill.status==='open','A conta não está aberta.',409);
+          await sql("UPDATE bills SET status='cancelled', paid=NULL WHERE id=?").run(id);
+        } else {
+          check(bill.status!=='open','A conta já está aberta.',409);
+          await sql("UPDATE bills SET status='open', paid=NULL WHERE id=?").run(id);
+        }
+        return respond(res,{ok:true});
+      }
+      const kind = input.kind==='receive' ? 'receive' : 'pay';
+      const description = required(input.description,'a descrição',160);
+      const amount = integer(input.amount,1,100000000);
+      const due = clean(input.due,10);
+      check(/^\d{4}-\d{2}-\d{2}$/.test(due),'Informe o vencimento.');
+      const category = clean(input.category,60);
+      if (id) check((await sql("UPDATE bills SET kind=?,description=?,amount=?,due=?,category=? WHERE id=? AND unit=? AND status='open'")
+        .run(kind,description,amount,due,category,id,unit.id)).changes,'Conta não encontrada.',404);
+      else await sql('INSERT INTO bills (unit,kind,description,amount,due,category) VALUES (?,?,?,?,?,?)')
+        .run(unit.id,kind,description,amount,due,category);
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/dre') {
+      const {from,to,loc} = dateRange();
+      const items = await sql(`SELECT i.product,i.price,i.quantity FROM order_items i JOIN orders o ON o.id=i.order_id
+        WHERE o.unit=? AND o.status='delivered' AND date(datetime(o.created,?)) BETWEEN ? AND ?`).all(unit.id,loc,from,to);
+      const sales = items.reduce((n,i)=>n+i.price*i.quantity,0);
+      const feeRow = await sql(`SELECT COALESCE(SUM(fee),0) AS total, COUNT(*) AS orders FROM orders
+        WHERE unit=? AND status='delivered' AND date(datetime(created,?)) BETWEEN ? AND ?`).get(unit.id,loc,from,to);
+      const recipeLines = await sql('SELECT r.product,r.quantity,i.cost FROM recipes r JOIN ingredients i ON i.id=r.ingredient WHERE i.unit=?').all(unit.id);
+      const cost = {};
+      for (const line of recipeLines) cost[line.product] = (cost[line.product]||0) + line.quantity*line.cost;
+      const cmv = items.reduce((n,i)=>n+(cost[i.product]||0)*i.quantity,0);
+      const expenses = (await sql('SELECT COALESCE(SUM(amount),0) AS total FROM expenses WHERE unit=? AND date(datetime(created,?)) BETWEEN ? AND ?')
+        .get(unit.id,loc,from,to)).total;
+      const billsPaid = await sql(`SELECT kind,category,COALESCE(SUM(amount),0) AS total FROM bills
+        WHERE unit=? AND status='paid' AND paid BETWEEN ? AND ? GROUP BY kind,category ORDER BY kind,category`).all(unit.id,from,to);
+      const paidOut = billsPaid.filter(b=>b.kind==='pay').reduce((n,b)=>n+b.total,0);
+      const paidIn = billsPaid.filter(b=>b.kind==='receive').reduce((n,b)=>n+b.total,0);
+      const revenue = sales + Number(feeRow.total||0);
+      const gross = revenue - cmv;
+      const net = gross - Number(expenses||0) - paidOut + paidIn;
+      return respond(res,{range:{from,to},revenue,sales,fees:Number(feeRow.total||0),orders:feeRow.orders,cmv,gross,
+        expenses:Number(expenses||0),billsPaid,paidOut,paidIn,net});
+    }
+    if (get && path === '/api/staff/cashflow') {
+      const today = new Date().toISOString().slice(0,10);
+      const horizon = new Date(Date.now()+30*864e5).toISOString().slice(0,10);
+      const bills = await sql("SELECT * FROM bills WHERE unit=? AND status='open' AND due<=? ORDER BY due").all(unit.id,horizon);
+      const session = await sql('SELECT id,initial FROM cash_sessions WHERE unit=? AND closed IS NULL').get(unit.id);
+      const cashNow = session ? (await cashTotals(session.id,session.initial)).expectedCash : null;
+      const sum = rows => rows.reduce((n,b)=>n+b.amount,0);
+      return respond(res,{today,cashNow,bills,
+        overduePay:sum(bills.filter(b=>b.kind==='pay' && b.due<today)),
+        upcomingPay:sum(bills.filter(b=>b.kind==='pay' && b.due>=today)),
+        upcomingReceive:sum(bills.filter(b=>b.kind==='receive'))});
+    }
+    if (get && path === '/api/staff/purchases') {
+      const suppliers = await sql('SELECT * FROM suppliers WHERE unit=? ORDER BY name').all(unit.id);
+      const ingredients = await sql('SELECT id,name,measure,cost,stock,min_stock FROM ingredients WHERE unit=? ORDER BY name').all(unit.id);
+      const purchases = await sql(`SELECT p.*, s.name AS supplier_name FROM purchases p LEFT JOIN suppliers s ON s.id=p.supplier
+        WHERE p.unit=? ORDER BY p.id DESC LIMIT 50`).all(unit.id);
+      const lines = await sql(`SELECT i.purchase,i.ingredient,i.quantity,i.cost,g.name,g.measure FROM purchase_items i
+        JOIN purchases p ON p.id=i.purchase JOIN ingredients g ON g.id=i.ingredient WHERE p.unit=?`).all(unit.id);
+      const byPurchase = Map.groupBy(lines,i=>i.purchase);
+      const suggestion = ingredients.filter(i=>i.min_stock>0 && i.stock<i.min_stock)
+        .map(i=>({ingredient:i.id,name:i.name,measure:i.measure,stock:i.stock,min:i.min_stock,
+          needed:Math.ceil((i.min_stock*2-i.stock)*1000)/1000,cost:i.cost}));
+      return respond(res,{suppliers,ingredients,suggestion,
+        purchases:purchases.map(p=>({...p,items:byPurchase.get(p.id)||[]}))});
+    }
+    if (post && path === '/api/staff/supplier') {
+      const input = await body(req);
+      const id = input.id ? integer(input.id,1,1e9) : null;
+      if (input.remove === true) {
+        check((await sql('DELETE FROM suppliers WHERE id=? AND unit=?').run(id,unit.id)).changes,'Fornecedor não encontrado.',404);
+        return respond(res,{ok:true});
+      }
+      const name = required(input.name,'o nome do fornecedor',80);
+      check(!(await sql('SELECT id FROM suppliers WHERE unit=? AND name=? AND id<>?').get(unit.id,name,id||0)),'Já existe um fornecedor com esse nome.',409);
+      const values = [name,clean(input.contact,80),clean(input.phone,35)];
+      if (id) check((await sql('UPDATE suppliers SET name=?,contact=?,phone=? WHERE id=? AND unit=?').run(...values,id,unit.id)).changes,'Fornecedor não encontrado.',404);
+      else await sql('INSERT INTO suppliers (unit,name,contact,phone) VALUES (?,?,?,?)').run(unit.id,...values);
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/purchase') {
+      const input = await body(req);
+      let id = input.id ? integer(input.id,1,1e9) : null;
+      const action = clean(input.action,20) || 'save';
+      await transaction(async () => {
+        if (action === 'save') {
+          if (id) check((await sql("SELECT id FROM purchases WHERE id=? AND unit=? AND status='open'").get(id,unit.id)),'Compra não encontrada ou já recebida.',404);
+          const supplier = input.supplier ? integer(input.supplier,1,1e9) : null;
+          if (supplier) check((await sql('SELECT id FROM suppliers WHERE id=? AND unit=?').get(supplier,unit.id)),'Fornecedor não encontrado.',404);
+          const lines = Array.isArray(input.items) ? input.items.slice(0,50) : [];
+          check(lines.length,'Adicione itens à compra.');
+          let total = 0;
+          const seen = new Set();
+          for (const line of lines) {
+            const ingredient = integer(line?.ingredient,1,1e9);
+            check(!seen.has(ingredient),'Ingrediente duplicado na compra.');
+            seen.add(ingredient);
+            check((await sql('SELECT id FROM ingredients WHERE id=? AND unit=?').get(ingredient,unit.id)),'Ingrediente não encontrado.',404);
+            const quantity = Number(line.quantity);
+            const cost = integer(line.cost,0,100000000);
+            check(Number.isFinite(quantity) && quantity>0 && quantity<=1e6,'Quantidade inválida.');
+            total += Math.round(quantity*cost);
+            line.quantity = quantity; line.cost = cost;
+          }
+          if (id) {
+            await sql('UPDATE purchases SET supplier=?,total=?,notes=? WHERE id=?').run(supplier,total,clean(input.notes,300),id);
+            await sql('DELETE FROM purchase_items WHERE purchase=?').run(id);
+          } else {
+            id = (await sql('INSERT INTO purchases (unit,supplier,total,notes) VALUES (?,?,?,?)').run(unit.id,supplier,total,clean(input.notes,300))).lastInsertRowid;
+          }
+          for (const line of lines)
+            await sql('INSERT INTO purchase_items (purchase,ingredient,quantity,cost) VALUES (?,?,?,?)').run(id,line.ingredient,line.quantity,line.cost);
+        } else if (action === 'receive') {
+          const purchase = await sql('SELECT * FROM purchases WHERE id=? AND unit=?').get(id,unit.id);
+          check(purchase && purchase.status==='open','A compra não está aberta.',409);
+          const lines = await sql('SELECT * FROM purchase_items WHERE purchase=?').all(id);
+          for (const line of lines) {
+            await sql('UPDATE ingredients SET stock=stock+?, cost=? WHERE id=?').run(line.quantity,line.cost,line.ingredient);
+            await sql('INSERT INTO stock_moves (ingredient,delta,reason) VALUES (?,?,?)').run(line.ingredient,line.quantity,'Compra #'+id);
+          }
+          await sql("UPDATE purchases SET status='received', received=CURRENT_TIMESTAMP WHERE id=?").run(id);
+        } else if (action === 'cancel') {
+          check((await sql("UPDATE purchases SET status='cancelled' WHERE id=? AND unit=? AND status='open'").run(id,unit.id)).changes,'A compra não está aberta.',409);
+        } else if (action === 'remove') {
+          const purchase = await sql('SELECT status FROM purchases WHERE id=? AND unit=?').get(id,unit.id);
+          check(purchase && purchase.status!=='received','Compra recebida não pode ser removida.',409);
+          await sql('DELETE FROM purchase_items WHERE purchase=?').run(id);
+          check((await sql('DELETE FROM purchases WHERE id=? AND unit=?').run(id,unit.id)).changes,'Compra não encontrada.',404);
+        } else check(false,'Ação inválida.');
+      });
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/drivers') {
+      const drivers = await sql('SELECT * FROM drivers WHERE unit=? ORDER BY name').all(unit.id);
+      const open = await sql(`SELECT o.id,o.customer,o.address,o.total,o.status,o.driver,o.driver_fee,o.created,d.name AS driver_name
+        FROM orders o LEFT JOIN drivers d ON d.id=o.driver
+        WHERE o.unit=? AND o.channel='delivery' AND o.status NOT IN ('delivered','cancelled') ORDER BY o.id`).all(unit.id);
+      return respond(res,{drivers,open});
+    }
+    if (post && path === '/api/staff/driver') {
+      const input = await body(req);
+      const id = input.id ? integer(input.id,1,1e9) : null;
+      if (input.remove === true) {
+        check((await sql('DELETE FROM drivers WHERE id=? AND unit=?').run(id,unit.id)).changes,'Entregador não encontrado.',404);
+        await sql('UPDATE orders SET driver=NULL, driver_fee=0 WHERE driver=?').run(id);
+        return respond(res,{ok:true});
+      }
+      const name = required(input.name,'o nome do entregador',80);
+      check(!(await sql('SELECT id FROM drivers WHERE unit=? AND name=? AND id<>?').get(unit.id,name,id||0)),'Já existe um entregador com esse nome.',409);
+      const values = [name,clean(input.phone,35),Number(input.active !== false)];
+      if (id) check((await sql('UPDATE drivers SET name=?,phone=?,active=? WHERE id=? AND unit=?').run(...values,id,unit.id)).changes,'Entregador não encontrado.',404);
+      else await sql('INSERT INTO drivers (unit,name,phone,active) VALUES (?,?,?,?)').run(unit.id,...values);
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/assign-driver') {
+      const input = await body(req);
+      const orderId = integer(input.order,1,1e9);
+      const driverId = input.driver ? integer(input.driver,1,1e9) : null;
+      await transaction(async () => {
+        const order = await sql("SELECT id,status FROM orders WHERE id=? AND unit=? AND channel='delivery'").get(orderId,unit.id);
+        check(order,'Pedido de delivery não encontrado.',404);
+        check(!['delivered','cancelled'].includes(order.status),'Pedido já encerrado.',409);
+        if (driverId) check((await sql('SELECT id FROM drivers WHERE id=? AND unit=? AND active=1').get(driverId,unit.id)),'Entregador não encontrado.',404);
+        await sql('UPDATE orders SET driver=?, driver_fee=? WHERE id=?').run(driverId,driverId ? integer(input.fee ?? 0,0,1000000) : 0,orderId);
+      });
+      if (!hosted) await publishOrder(orderId);
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/settlement') {
+      const {from,to,loc} = dateRange();
+      const drivers = await sql(`SELECT d.id,d.name,COUNT(o.id) AS deliveries,COALESCE(SUM(o.driver_fee),0) AS fees,
+        COALESCE(SUM(o.total),0) AS totals,
+        COALESCE(SUM((SELECT COALESCE(SUM(r.amount),0) FROM receipts r WHERE r.order_id=o.id AND r.method='dinheiro')),0) AS cash
+        FROM drivers d LEFT JOIN orders o ON o.driver=d.id AND o.status='delivered' AND date(datetime(o.created,?)) BETWEEN ? AND ?
+        WHERE d.unit=? GROUP BY d.id ORDER BY d.name`).all(loc,from,to,unit.id);
+      const unassigned = await sql(`SELECT COUNT(*) AS deliveries,COALESCE(SUM(driver_fee),0) AS fees,COALESCE(SUM(total),0) AS totals
+        FROM orders WHERE unit=? AND channel='delivery' AND status='delivered' AND driver IS NULL AND date(datetime(created,?)) BETWEEN ? AND ?`)
+        .get(unit.id,loc,from,to);
+      return respond(res,{drivers,unassigned,range:{from,to}});
+    }
+    if (get && path === '/api/staff/customers') {
+      const rows = await sql(`SELECT c.*,
+        (SELECT COUNT(*) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS orders,
+        (SELECT MAX(o.created) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS lastOrder,
+        (SELECT COALESCE(SUM(o.total),0) FROM orders o WHERE o.customer_id=c.id AND o.status='delivered') AS spent
+        FROM customers c WHERE c.unit=? ORDER BY spent DESC LIMIT 300`).all(unit.id);
+      const loyalty = Number((await sql("SELECT value FROM settings WHERE name='panel.loyalty'").get())?.value || 0);
+      return respond(res,{customers:rows,loyalty});
+    }
+    if (post && path === '/api/staff/customer') {
+      const input = await body(req);
+      const id = integer(input.id,1,1e9);
+      const birthday = clean(input.birthday,5);
+      check(!birthday || /^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(birthday),'Aniversário no formato MM-DD.');
+      check((await sql('UPDATE customers SET name=?, birthday=? WHERE id=? AND unit=?')
+        .run(required(input.name,'o nome',80),birthday,id,unit.id)).changes,'Cliente não encontrado.',404);
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/coupon') {
+      const input = await body(req);
+      const id = input.id ? integer(input.id,1,1e9) : null;
+      if (input.remove === true) {
+        check((await sql('DELETE FROM coupons WHERE id=? AND unit=?').run(id,unit.id)).changes,'Cupom não encontrado.',404);
+        return respond(res,{ok:true});
+      }
+      if (input.toggle === true) {
+        check((await sql('UPDATE coupons SET active=1-active WHERE id=? AND unit=?').run(id,unit.id)).changes,'Cupom não encontrado.',404);
+        return respond(res,{ok:true});
+      }
+      const code = required(input.code,'o código do cupom',40).toUpperCase();
+      check(/^[A-Z0-9-]{3,40}$/.test(code),'Use letras, números e hífen, de 3 a 40 caracteres.');
+      check(!(await sql('SELECT id FROM coupons WHERE unit=? AND code=? AND id<>?').get(unit.id,code,id||0)),'Já existe um cupom com esse código.',409);
+      const kind = input.kind==='fixed' ? 'fixed' : 'percent';
+      const value = kind==='percent' ? integer(input.value,1,90) : integer(input.value,1,1000000);
+      const minTotal = integer(input.minTotal ?? 0,0,100000000);
+      const until = clean(input.until,10);
+      check(!until || /^\d{4}-\d{2}-\d{2}$/.test(until),'Validade inválida.');
+      if (id) check((await sql('UPDATE coupons SET code=?,kind=?,value=?,min_total=?,until=? WHERE id=? AND unit=?')
+        .run(code,kind,value,minTotal,until,id,unit.id)).changes,'Cupom não encontrado.',404);
+      else await sql('INSERT INTO coupons (unit,code,kind,value,min_total,until) VALUES (?,?,?,?,?,?)')
+        .run(unit.id,code,kind,value,minTotal,until);
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/reservations') {
+      const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+      const day = q.get('day') || new Date().toISOString().slice(0,10);
+      check(dateRe.test(day),'Data inválida.');
+      const reservations = await sql(`SELECT r.*, t.label AS table_label FROM reservations r LEFT JOIN tables t ON t.id=r.table_id
+        WHERE r.unit=? AND substr(r.starts,1,10)=? ORDER BY r.starts`).all(unit.id,day);
+      const tables = await sql('SELECT id,label FROM tables WHERE unit=? AND active=1 ORDER BY label').all(unit.id);
+      return respond(res,{reservations,day,tables});
+    }
+    if (post && path === '/api/staff/reservation') {
+      const input = await body(req);
+      const id = input.id ? integer(input.id,1,1e9) : null;
+      const status = clean(input.status,20);
+      if (status) {
+        check(['confirmed','seated','cancelled','noshow'].includes(status),'Situação inválida.');
+        check((await sql('UPDATE reservations SET status=? WHERE id=? AND unit=?').run(status,id,unit.id)).changes,'Reserva não encontrada.',404);
+        return respond(res,{ok:true});
+      }
+      const customer = required(input.customer,'o nome',80);
+      const phone = clean(input.phone,35);
+      const party = integer(input.party,1,40);
+      const starts = clean(input.starts,16);
+      check(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(starts),'Informe data e horário.');
+      let tableId = null;
+      if (input.tableId) {
+        tableId = integer(input.tableId,1,1e9);
+        check((await sql('SELECT id FROM tables WHERE id=? AND unit=? AND active=1').get(tableId,unit.id)),'Mesa indisponível.',404);
+      }
+      const notes = clean(input.notes,300);
+      if (id) check((await sql("UPDATE reservations SET customer=?,phone=?,party=?,starts=?,table_id=?,notes=? WHERE id=? AND unit=? AND status='confirmed'")
+        .run(customer,phone,party,starts,tableId,notes,id,unit.id)).changes,'Reserva não encontrada.',404);
+      else await sql('INSERT INTO reservations (unit,table_id,customer,phone,party,starts,notes) VALUES (?,?,?,?,?,?,?)')
+        .run(unit.id,tableId,customer,phone,party,starts,notes);
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/waiters') {
+      return respond(res,{waiters:await sql('SELECT * FROM waiters WHERE unit=? ORDER BY name').all(unit.id)});
+    }
+    if (post && path === '/api/staff/waiter') {
+      const input = await body(req);
+      const id = input.id ? integer(input.id,1,1e9) : null;
+      if (input.remove === true) {
+        check((await sql('DELETE FROM waiters WHERE id=? AND unit=?').run(id,unit.id)).changes,'Garçom não encontrado.',404);
+        await sql('UPDATE orders SET waiter=NULL WHERE waiter=?').run(id);
+        return respond(res,{ok:true});
+      }
+      const name = required(input.name,'o nome do garçom',80);
+      check(!(await sql('SELECT id FROM waiters WHERE unit=? AND name=? AND id<>?').get(unit.id,name,id||0)),'Já existe um garçom com esse nome.',409);
+      const values = [name,Number(input.active !== false),integer(input.commission ?? 0,0,50)];
+      if (id) check((await sql('UPDATE waiters SET name=?,active=?,commission=? WHERE id=? AND unit=?').run(...values,id,unit.id)).changes,'Garçom não encontrado.',404);
+      else await sql('INSERT INTO waiters (unit,name,active,commission) VALUES (?,?,?,?)').run(unit.id,...values);
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/commissions') {
+      const {from,to,loc} = dateRange();
+      const waiters = await sql(`SELECT w.id,w.name,w.commission,COUNT(o.id) AS orders,
+        COALESCE(SUM((SELECT COALESCE(SUM(i.price*i.quantity),0) FROM order_items i WHERE i.order_id=o.id)),0) AS sales
+        FROM waiters w LEFT JOIN orders o ON o.waiter=w.id AND o.status='delivered' AND date(datetime(o.created,?)) BETWEEN ? AND ?
+        WHERE w.unit=? GROUP BY w.id ORDER BY w.name`).all(loc,from,to,unit.id);
+      for (const row of waiters) row.due = Math.round(row.sales*row.commission/100);
+      return respond(res,{waiters,range:{from,to}});
     }
     check(false,'Página não encontrada.',404);
   } catch (error) {
