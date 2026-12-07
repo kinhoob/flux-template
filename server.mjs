@@ -652,7 +652,7 @@ async function waSettings() {
     pauseHours: Math.min(72,Math.max(1,Number(m['wa.pauseHours'])||12)),
     personality: String(m['wa.personality']||''), rules: String(m['wa.rules']||''),
     aiBase, aiKey: String(m['ai.key']||'') || geminiKey, aiKeyFromEnv: !m['ai.key'] && !!geminiKey,
-    aiModel: String(m['ai.model']||'') || (aiBase.includes('generativelanguage.googleapis.com') ? 'gemini-2.5-flash' : '')
+    aiModel: String(m['ai.model']||'') || (aiBase.includes('generativelanguage.googleapis.com') ? 'gemini-3.5-flash' : '')
   };
 }
 async function rawBody(req, limit=1000000) {
