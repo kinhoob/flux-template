@@ -638,7 +638,6 @@ const matches = (input,value) => {
 };
 // Atendente de WhatsApp (Meta Cloud API)
 const sleep = ms => new Promise(r => setTimeout(r,ms));
-const waTimers = new Map();
 const waBusy = new Set();
 const graphBase = () => config('WA_GRAPH_URL') || 'https://graph.facebook.com/v21.0';
 const waGroupMs = () => { const v = config('WA_GROUP_MS'); return v ? Math.max(200, Number(v)||8000) : 8000; };
@@ -775,6 +774,9 @@ async function waAction(unit, conv, a, s) {
   } catch (e) { return ['Tentei registrar isso aqui mas não consegui: '+e.message+' Me confirma os dados?']; }
 }
 async function processConversation(id) {
+  // Serverless (Vercel) congela a função após a resposta: nada de setTimeout aqui.
+  // Processa na hora e repete por algumas rodadas se chegarem mensagens novas durante o processamento.
+  for (let round = 0; round < 5; round++) {
   if (waBusy.has(id)) { return; }
   waBusy.add(id);
   const seenIn = (await sql("SELECT COALESCE(MAX(id),0) AS m FROM wa_messages WHERE conversation=? AND direction='in'").get(id)).m;
@@ -795,13 +797,14 @@ async function processConversation(id) {
     const lines = [...messages.map(m=>String(m).slice(0,1000)).filter(Boolean).slice(0,5), ...notes.map(n=>String(n).slice(0,1000)).slice(0,5)];
     for (const line of lines) { await waStoreOutbound(unit, conv, line, s, 'ai'); await sleep(waGapMs()); }
   } catch (e) { console.log('whatsapp: falha ao responder a conversa '+id+': '+e.message); }
-  finally {
-    waBusy.delete(id);
-    const pending = (await sql("SELECT COALESCE(MAX(id),0) AS m FROM wa_messages WHERE conversation=? AND direction='in'").get(id)).m;
-    if (pending > seenIn) { clearTimeout(waTimers.get(id)); waTimers.set(id, setTimeout(()=>{ waTimers.delete(id); processConversation(id); }, waGroupMs())); }
+  finally { waBusy.delete(id); }
+  const pending = (await sql("SELECT COALESCE(MAX(id),0) AS m FROM wa_messages WHERE conversation=? AND direction='in'").get(id)).m;
+  if (pending <= seenIn) { return; }
+  await sleep(Math.min(waGroupMs(),3000));
   }
 }
 async function waHandleInbound(payload) {
+  const toProcess = [];
   for (const entry of payload.entry||[]) for (const change of entry.changes||[]) {
     const value = change?.value || {};
     const phoneId = String(value.metadata?.phone_number_id || '');
@@ -824,10 +827,13 @@ async function waHandleInbound(payload) {
         const cust = await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id, from);
         if (cust && conv.customer_id!==cust.id) await sql('UPDATE wa_conversations SET customer_id=? WHERE id=?').run(cust.id, conv.id);
         if (conv.mode==='human' && conv.human_until > Date.now()) { continue; }
-        clearTimeout(waTimers.get(conv.id));
-        waTimers.set(conv.id, setTimeout(()=>{ waTimers.delete(conv.id); processConversation(conv.id); }, waGroupMs()));
+        if (!toProcess.includes(conv.id)) toProcess.push(conv.id);
       } catch (e) { console.log('whatsapp: mensagem ignorada: '+e.message); }
     }
+  }
+  if (toProcess.length) {
+    await sleep(Math.min(waGroupMs(),3000));
+    for (const id of toProcess) await processConversation(id);
   }
 }
 export async function handleRequest(req,res) {
@@ -856,9 +862,8 @@ export async function handleRequest(req,res) {
           const expected = 'sha256='+createHmac('sha256',s.appSecret).update(raw).digest('hex');
           check(sig.length===expected.length && timingSafeEqual(Buffer.from(sig),Buffer.from(expected)),'Assinatura inválida.',403);
         }
-        respond(res,{ok:true});
         try { await waHandleInbound(JSON.parse(raw.toString('utf8'))); } catch (e) { console.log('whatsapp: payload ignorado: '+e.message); }
-        return;
+        return respond(res,{ok:true});
       }
     }
     if (get && ['/','/delivery'].includes(path)) {
