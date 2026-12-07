@@ -1,0 +1,31 @@
+{
+  "framework": null,
+  "outputDirectory": "public",
+  "redirects": [
+    {
+      "source": "/",
+      "destination": "/unidades/restaurante/cardapio",
+      "permanent": false
+    },
+    {
+      "source": "/delivery",
+      "destination": "/unidades/restaurante/delivery",
+      "permanent": false
+    },
+    {
+      "source": "/admin",
+      "destination": "/unidades/restaurante/admin",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "/api/backend?__fluxRoute=:path*"
+    },
+    {
+      "source": "/unidades/:slug/:page(cardapio|delivery|admin)",
+      "destination": "/index.html"
+    }
+  ]
+}
