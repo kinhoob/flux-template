@@ -456,18 +456,32 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
 
   // ---------- Clientes ----------
   const crm = {filter:'all'};
+  const tierLabel = {bronze:'Bronze',prata:'Prata',ouro:'Ouro'};
+  const waLink = (c,message) => {
+    const digits = String(c.phone||'').replace(/\D/g,'');
+    const full = digits.length<=11 ? '55'+digits : digits;
+    const text = String(message||'').replaceAll('{nome}',c.name.split(' ')[0]).replaceAll('{cashback}',(c.points/100).toFixed(2).replace('.',','));
+    return 'https://wa.me/'+full+'?text='+encodeURIComponent(text);
+  };
+  const perMonth = c => {
+    if (!c.firstOrder || !c.orders) return '0';
+    const months = Math.max(1,(Date.now()-Date.parse(c.firstOrder.replace(' ','T')+'Z'))/(30*864e5));
+    return (c.orders/months).toFixed(1).replace('.',',');
+  };
   function customers() {
     return '<div id="customers-panel" class="stack"><p class="subtle">Carregando clientes…</p></div>';
   }
-  function customerRows(list) {
+  function customerRows(list, message) {
     return list.length?list.map(c=>'<div class="line"><span><strong>'+escape(c.name)+'</strong> · '+escape(c.phone)+
       (c.birthday?' · aniversário '+c.birthday.split('-').reverse().join('/'):'')+'<br><small>'+
-      c.orders+' pedido(s) · '+brl(c.spent)+' em compras'+(c.lastOrder?' · último '+dateLabel(c.lastOrder):' · nunca pediu')+'</small></span>'+
-      '<div class="row"><span class="pill">Cashback '+brl(c.points)+'</span>'+
+      c.orders+' pedido(s) · '+brl(c.spent)+' em compras'+(c.orders?' · ticket médio '+brl(Math.round(c.spent/c.orders)):'')+(c.lastOrder?' · último '+dateLabel(c.lastOrder):' · nunca pediu')+'</small>'+
+      (c.notes?'<br><small>Nota: '+escape(c.notes)+'</small>':'')+'</span>'+
+      '<div class="row"><span class="pill">'+tierLabel[c.tier]+'</span><span class="pill">Cashback '+brl(c.points)+'</span>'+
+      (String(c.phone||'').replace(/\D/g,'').length>=8?'<a class="button outline mini" target="_blank" rel="noopener" href="'+waLink(c,message)+'">WhatsApp</a>':'')+
       button('Editar','customer-edit','data-id="'+c.id+'"','outline mini')+'</div></div>').join(''):'<p class="subtle">Nenhum cliente nesta seleção.</p>';
   }
   async function refreshCustomers(el) {
-    const d = await api(staffPath('customers'));
+    const [d, rt] = await Promise.all([api(staffPath('customers')), api(staffPath('ratings'))]);
     el.dataset.customers = JSON.stringify(d.customers);
     const month = String(new Date().getMonth()+1).padStart(2,'0');
     const cutoff = new Date(Date.now()-30*864e5);
@@ -476,14 +490,30 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
     const withPoints = d.customers.filter(c=>c.points>0);
     const lists = {all:d.customers, birthdays, inactive, points:withPoints};
     const filters = [['all','Todos'],['birthdays','Aniversariantes do mês'],['inactive','Sumidos (30+ dias)'],['points','Com cashback']];
+    const ranked = d.customers.filter(c=>c.orders>0).slice(0,10);
     el.innerHTML =
-      '<section class="panel"><h3>Cashback</h3>'+
+      '<section class="panel"><h3>Fidelidade</h3>'+
       '<form class="row" data-form="loyalty">'+field('Cashback por compra (%)','loyalty',d.loyalty,'type="number" min="0" max="20" step="1" required')+
+      field('Prata a partir de (R$ em compras)','tierSilver',d.tierSilver/100,'type="number" min="0" step="1" required')+
+      field('Ouro a partir de (R$ em compras)','tierGold',d.tierGold/100,'type="number" min="0" step="1" required')+
       '<button class="button mini">Salvar</button><p class="error" role="alert"></p></form>'+
-      '<p class="subtle">A cada pedido entregue, o cliente acumula esse percentual do valor pago como cashback, que ele usa como desconto no próximo pedido. 0% desliga o programa.</p></section>'+
+      '<p class="subtle">A cada pedido entregue, o cliente acumula esse percentual do valor pago como cashback: bronze recebe o normal, prata 1,5× e ouro 2×. 0% desliga o programa.</p></section>'+
+      '<section class="panel"><h3>Mensagem de WhatsApp</h3>'+
+      '<form class="row" data-form="crm-message"><label>Mensagem pronta<textarea name="crmMessage" maxlength="300" rows="2">'+escape(d.crmMessage)+'</textarea></label>'+
+      '<button class="button mini">Salvar</button><p class="error" role="alert"></p></form>'+
+      '<p class="subtle">Use {nome} e {cashback} como variáveis. O botão WhatsApp de cada cliente abre a conversa no seu aparelho com essa mensagem pronta. O envio é sempre manual.</p></section>'+
+      '<section class="panel"><h3>Ranking de clientes</h3>'+
+      (ranked.length?'<table class="data-table"><thead><tr><th>#</th><th>Cliente</th><th>Nível</th><th>Pedidos</th><th>Total</th><th>Ticket médio</th><th>Pedidos/mês</th></tr></thead><tbody>'+
+        ranked.map((c,i)=>'<tr><td>'+(i+1)+'</td><td>'+escape(c.name)+'</td><td>'+tierLabel[c.tier]+'</td><td>'+c.orders+'</td><td>'+brl(c.spent)+'</td><td>'+brl(Math.round(c.spent/c.orders))+'</td><td>'+perMonth(c)+'</td></tr>').join('')+
+        '</tbody></table>':'<p class="subtle">Ainda sem pedidos entregues para rankear.</p>')+'</section>'+
+      '<section class="panel"><h3>Avaliações dos pedidos</h3>'+
+      (rt.count?'<p><span class="pill">Média '+Number(rt.average).toFixed(1).replace('.',',')+' ★</span> <span class="pill">'+rt.count+' avaliação(ões)</span></p>'+
+        rt.ratings.slice(0,10).map(r=>'<div class="line"><span><strong>'+'★'.repeat(r.rating)+'☆'.repeat(5-r.rating)+'</strong> · '+escape(r.customer)+' · '+dateLabel(r.created)+
+          (r.rating_comment?'<br><small>'+escape(r.rating_comment)+'</small>':'')+'</span></div>').join(''):
+        '<p class="subtle">Nenhuma avaliação ainda. O cliente avalia na página de acompanhamento depois que o pedido é entregue.</p>')+'</section>'+
       '<div class="row">'+filters.map(([key,label])=>'<button type="button" class="button '+(crm.filter===key?'':'outline')+' mini" data-action="customer-filter" data-filter="'+key+'">'+label+
         ' <span class="pill">'+lists[key].length+'</span></button>').join('')+'</div>'+
-      '<section class="panel"><h3>'+filters.find(([key])=>key===crm.filter)[1]+'</h3>'+customerRows(lists[crm.filter]||d.customers)+'</section>';
+      '<section class="panel"><h3>'+filters.find(([key])=>key===crm.filter)[1]+'</h3>'+customerRows(lists[crm.filter]||d.customers,d.crmMessage)+'</section>';
   }
 
   // ---------- Reservas ----------
