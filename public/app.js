@@ -625,9 +625,11 @@ const navIcons = {
 };
 const navIcon = tab => '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(navIcons[tab]||'')+'</svg>';
 function staffNavigation(groups) {
-  return '<nav class="admin-nav" aria-label="Funções da unidade">'+groups.map(([label,tabs])=>
+  return '<nav class="admin-nav" aria-label="Funções da unidade">'+
+    '<button type="button" class="nav-toggle" title="Recolher ou expandir o menu"><span class="nav-toggle-icon">«</span><span class="nav-label">Recolher menu</span></button>'+
+    groups.map(([label,tabs])=>
     '<div class="admin-nav-group"><p>'+label+'</p>'+tabs.map(tab=>{
-      const name = tab==='Garçom'?'Lançar pedido':flux && tab==='Pedidos'?'Pedidos das mesas':tab;
+      const name = tab==='Garçom'?'Lançar pedido':tab;
       return '<button type="button" class="button outline" data-action="tab" data-tab="'+tab+'" aria-pressed="'+(tab===state.tab)+'" title="'+attr(name)+'">'+
         navIcon(tab)+'<span class="nav-label">'+escape(name)+'</span></button>';
     }).join('')+'</div>').join('')+'</nav>';
@@ -692,6 +694,13 @@ async function refreshStaff(soft=false) {
     '<section id="staff-content" class="admin-workspace">'+staffPage()+'</section></div>';
   const activeChip = main.querySelector('.admin-nav [aria-pressed="true"]');
   if (activeChip && matchMedia('(max-width:740px)').matches) activeChip.scrollIntoView({block:'nearest',inline:'center'});
+  const layout = main.querySelector('.admin-layout');
+  if (layout && localStorage.getItem('flux-nav-collapsed')==='1') layout.classList.add('nav-collapsed');
+  const navToggle = main.querySelector('.nav-toggle');
+  if (layout && navToggle) navToggle.addEventListener('click',()=>{
+    const on = layout.classList.toggle('nav-collapsed');
+    localStorage.setItem('flux-nav-collapsed',on?'1':'0');
+  });
 }
 async function login() {
   const [{units},{demoAccess}] = await Promise.all([api('units'),api('session-info')]);
