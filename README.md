@@ -49,13 +49,14 @@ Para operar fora do computador local, hospede com Node.js 22.13 ou superior, HTT
 - `FLUX_PUBLIC_URL`: a origem HTTPS que os clientes abrirão.
 - `FLUX_HOST`, `FLUX_PORT` e `FLUX_DB`: interface, porta e caminho do SQLite, se precisar mudar os padrões.
 - `FLUX_FEATURES`: para clientes menores, liste as funções que ficam ativas, separadas por vírgula: `kds,mesas,caixa,financeiro,estoque,analise,promocoes,matriz,catalogo,compras,motoboys,crm,reservas,equipe,atendimento`. Vazio (padrão) ativa tudo. Funções fora da lista somem da navegação e as rotas correspondentes deixam de responder.
+- `FLUX_GEMINI_API_KEY`: chave do Google AI Studio (plano gratuito) usada pelo atendente de WhatsApp. Sem ela e sem chave salva no painel, o atendente registra as conversas mas não responde.
 
 ### Atendente de WhatsApp (Meta Cloud API)
 
 Para ativar o atendente em produção:
 
 1. Crie um app em [developers.facebook.com](https://developers.facebook.com) e adicione o produto **WhatsApp**. A Meta fornece um número de teste gratuito para desenvolver antes de conectar o número real do restaurante.
-2. Em **Configurações → Atendente de WhatsApp**, preencha o token de acesso da Meta, um token de verificação que você inventa, o segredo do app e os dados da IA (URL compatível com OpenAI, chave e modelo).
+2. Defina `FLUX_GEMINI_API_KEY` com uma chave gratuita do [Google AI Studio](https://aistudio.google.com) — é a IA padrão do atendente (modelo `gemini-2.5-flash`). Em **Configurações → Atendente de WhatsApp**, preencha o token de acesso da Meta, um token de verificação que você inventa e o segredo do app. Os campos de IA (URL compatível com OpenAI, chave e modelo) ficam em branco para usar o Gemini; preencha-os só se quiser outro provedor.
 3. No painel da Meta, configure o webhook com a URL `https://seu-dominio/api/wa/webhook` e o token de verificação escolhido, assinando o campo `messages`.
 4. No cadastro de cada unidade, preencha o **ID do número no WhatsApp** (visível no painel da Meta) para ligar cada número à sua loja.
 
