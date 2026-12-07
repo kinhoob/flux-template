@@ -1,6 +1,6 @@
 # Flux Template
 
-Sistema completo para restaurante, pronto para virar o site de um cliente: cardápio digital, pedido por QR Code na mesa, delivery próprio, PDV de balcão, painel da equipe com fila de preparo, cozinha em kanban (KDS), mapa de mesas em tempo real, caixa por turno, estoque com ficha técnica e CMV, compras com sugestão de reposição, contas a pagar e receber com DRE, entregadores com acerto de turno, reservas de mesa, comissão de garçom, clientes com cashback e cupons de desconto, Pix com QR Code no pedido, análise de vendas, impressão de comandas e tickets, promoções em banner e relatório de faturamento.
+Sistema completo para restaurante, pronto para virar o site de um cliente: atendente de WhatsApp com IA, cardápio digital, pedido por QR Code na mesa, delivery próprio, PDV de balcão, painel da equipe com fila de preparo, cozinha em kanban (KDS), mapa de mesas em tempo real, caixa por turno, estoque com ficha técnica e CMV, compras com sugestão de reposição, contas a pagar e receber com DRE, entregadores com acerto de turno, reservas de mesa, comissão de garçom, clientes com cashback e cupons de desconto, Pix com QR Code no pedido, análise de vendas, impressão de comandas e tickets, promoções em banner e relatório de faturamento.
 
 Feito a partir de um sistema real em produção, com a identidade genérica: tudo que muda de um restaurante para outro está em arquivos de configuração.
 
@@ -34,6 +34,7 @@ Instale as dependências com `npm ci` e execute `npm start` (Node.js 22.13 ou su
 - **Reservas.** A aba **Reservas** agenda mesas por dia e horário, com nome, telefone, número de pessoas e mesa opcional, e acompanha o fluxo confirmada, sentou, no-show e cancelada.
 - **Equipe e comissões.** A aba **Equipe** cadastra garçons com comissão percentual. O PDV e o lançamento de mesa permitem escolher o garçom, e o relatório do período mostra pedidos, vendas e comissão a pagar de cada um.
 - **Avaliação pós-pedido.** Quando o pedido é entregue, a página de acompanhamento abre uma avaliação de 1 a 5 estrelas com comentário opcional (uma por pedido). A aba **Clientes** mostra a média geral e as últimas avaliações, e o pedido avaliado ganha um selo de estrelas na fila da equipe.
+- **Atendente de WhatsApp com IA.** O restaurante atende os clientes no WhatsApp oficial (Meta Cloud API): a IA responde com mensagens curtas e humanizadas (personalidade e regras da casa configuráveis em **Configurações**), monta pedidos reais com cupom e cashback, informa o status do pedido, agenda reservas e envia o Pix copia e cola na hora. Cada mensagem do cliente é agrupada por alguns segundos antes da resposta, como uma pessoa digitando. Na aba **Atendimento**, a equipe acompanha todas as conversas ao vivo, assume qualquer uma (a IA pausa por um período configurável, padrão 12h) e devolve para a IA quando terminar. Pedidos criados pela IA chegam à fila com o selo **via WhatsApp**, e a conversa fica ligada ao cadastro do cliente no CRM. Cada unidade conecta o próprio número (ID do número no cadastro da unidade); as credenciais e o modelo de IA ficam em **Configurações**.
 - **Pix no pedido.** Com a chave Pix da unidade preenchida em **Configurações**, o pedido de delivery com pagamento em Pix mostra ao cliente o QR Code e o código copia e cola com o valor exato, direto na tela de acompanhamento.
 - **Gestão.** Edite produtos, fotos, preços, disponibilidade por canal, banners, mesas, taxa de entrega, chave Pix e dados da loja.
 - **Rede (matriz).** O painel sem unidade selecionada (`/admin`, senha `FLUX_MANAGER_PASSWORD`) é o acesso do dono: abre o painel de qualquer unidade, cria unidades e mostra duas abas exclusivas. **Visão matriz** consolida faturamento, ticket médio, CMV, margem, despesas e cancelamentos de todas as unidades no período, com ranking por loja, situação do caixa de cada uma e gráfico diário da rede. **Catálogo central** edita nome, categoria, descrição e preço uma vez e replica para todas as unidades; ao salvar, a caixa "preço p/ todas" define se o preço é aplicado em toda a rede ou se os preços locais já ajustados são preservados. Produtos novos entram em todas as unidades automaticamente.
@@ -47,7 +48,18 @@ Para operar fora do computador local, hospede com Node.js 22.13 ou superior, HTT
 - `FLUX_MANAGER_PASSWORD`: senha da matriz (dono), de 12 a 256 caracteres e distinta das senhas das unidades. Sem unidade selecionada em `/admin`, dá acesso à visão matriz, ao catálogo central e ao painel de qualquer unidade.
 - `FLUX_PUBLIC_URL`: a origem HTTPS que os clientes abrirão.
 - `FLUX_HOST`, `FLUX_PORT` e `FLUX_DB`: interface, porta e caminho do SQLite, se precisar mudar os padrões.
-- `FLUX_FEATURES`: para clientes menores, liste as funções que ficam ativas, separadas por vírgula: `kds,mesas,caixa,financeiro,estoque,analise,promocoes,matriz,catalogo,compras,motoboys,crm,reservas,equipe`. Vazio (padrão) ativa tudo. Funções fora da lista somem da navegação e as rotas correspondentes deixam de responder.
+- `FLUX_FEATURES`: para clientes menores, liste as funções que ficam ativas, separadas por vírgula: `kds,mesas,caixa,financeiro,estoque,analise,promocoes,matriz,catalogo,compras,motoboys,crm,reservas,equipe,atendimento`. Vazio (padrão) ativa tudo. Funções fora da lista somem da navegação e as rotas correspondentes deixam de responder.
+
+### Atendente de WhatsApp (Meta Cloud API)
+
+Para ativar o atendente em produção:
+
+1. Crie um app em [developers.facebook.com](https://developers.facebook.com) e adicione o produto **WhatsApp**. A Meta fornece um número de teste gratuito para desenvolver antes de conectar o número real do restaurante.
+2. Em **Configurações → Atendente de WhatsApp**, preencha o token de acesso da Meta, um token de verificação que você inventa, o segredo do app e os dados da IA (URL compatível com OpenAI, chave e modelo).
+3. No painel da Meta, configure o webhook com a URL `https://seu-dominio/api/wa/webhook` e o token de verificação escolhido, assinando o campo `messages`.
+4. No cadastro de cada unidade, preencha o **ID do número no WhatsApp** (visível no painel da Meta) para ligar cada número à sua loja.
+
+As mensagens têm verificação de assinatura (quando o segredo do app está preenchido) e deduplicação por ID. A Meta cobra por conversa conforme a categoria; o número de teste é gratuito e limitado a destinatários cadastrados.
 
 Faça backup regular do banco. Antes de receber pedidos reais, confirme no painel a taxa de entrega, revise a disponibilidade dos itens e teste a impressora. Cartão e dinheiro são registros de recebimento; com a chave Pix configurada, o cliente paga pelo QR Code ou copia e cola gerado no próprio pedido (a confirmação do recebimento continua manual).
 
