@@ -1,0 +1,15 @@
+{
+  "dependencies": {
+    "@libsql/client": "^0.18.0",
+    "qrcode": "^1.5.4"
+  },
+  "name": "flux-template",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "private": true,
+  "description": "Template Flux: cardápio digital com pedido por QR Code na mesa, delivery, PDV, painel da equipe, impressão de tickets e faturamento."
+}
