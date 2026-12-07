@@ -51,7 +51,7 @@ function staffView() {
   const catalogPanel = document.querySelector('#catalog-panel');
   if (catalogPanel) panels.refreshCatalog(catalogPanel).catch(error=>{ catalogPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
   for (const [id,refresh] of [['finance-panel','refreshFinance'],['purchasing-panel','refreshPurchasing'],['deliveries-panel','refreshDeliveries'],
-    ['customers-panel','refreshCustomers'],['reservations-panel','refreshReservations'],['team-panel','refreshTeam']]) {
+    ['customers-panel','refreshCustomers'],['reservations-panel','refreshReservations'],['team-panel','refreshTeam'],['atendimento-panel','refreshAtendimento']]) {
     const panel = document.querySelector('#'+id);
     if (panel) panels[refresh](panel).catch(error=>{ panel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
   }
@@ -389,7 +389,7 @@ function orderScope() {
     (!state.tableFilter || o.table_id===state.tableFilter));
 }
 const orderTabs = ['Pedidos','Delivery',...(flux?['Balcão']:[])];
-const pollTabs = [...orderTabs,...(flux?['KDS','Mesas']:[])];
+const pollTabs = [...orderTabs,...(flux?['KDS','Mesas','Atendimento']:[])];
 function orderCounts() {
   const counts = Object.fromEntries(Object.keys(statuses).map(status=>[status,0]));
   for (const order of orderScope()) counts[order.status]++;
@@ -434,6 +434,7 @@ function unitForm(u = {}) {
     field('Taxa de entrega (R$)','fee',(u.fee||0)/100,'type="number" min="0" step="0.01" required')+
     (flux?'':field('Link iFood','ifood',u.ifood,'type="url"'))+
     (flux?field('Chave Pix da unidade (opcional)','pix',u.pix,'maxlength="140" placeholder="CPF, CNPJ, telefone, e-mail ou chave aleatória"'):'')+
+    (flux?field('ID do número no WhatsApp (Meta)','waPhoneId',u.wa_phone_id,'maxlength="40" placeholder="Ex.: 1555000111 · painel da Meta"'):'')+
     '<div class="checkboxes">'+checkbox('salon','Atendimento no salão',u.salon)+checkbox('delivery','Ativar delivery próprio',u.delivery)+'</div><button class="button">Salvar unidade</button><p class="error" role="alert"></p></form>';
 }
 function bannerForm() {
@@ -506,12 +507,26 @@ function staffContent() {
     field('Alerta de mesa parada (min)','tableAlert',data.panel?.tableAlert ?? 60,'type="number" min="5" max="480" required')+
     '<div class="checkboxes">'+checkbox('kdsSound','Alerta sonoro de novo pedido ativado por padrão',data.panel?.kdsSound ?? true)+
     checkbox('kdsDelivered','Mostrar coluna de entregues no KDS',data.panel?.kdsDelivered ?? false)+'</div>'+
-    '<button class="button">Salvar configurações do painel</button><p class="error" role="alert"></p></form>':'')+'</div>';
+    '<button class="button">Salvar configurações do painel</button><p class="error" role="alert"></p></form>':'')+
+    (flux && data.whatsapp?'<form class="panel" data-form="whatsapp"><h3>Atendente de WhatsApp (IA)</h3>'+
+    '<p class="subtle">Credenciais da Meta Cloud API e do provedor de IA. O número de cada unidade é configurado no cadastro da unidade. '+
+    'URL do webhook para configurar no app da Meta: <code>'+location.origin+'/api/wa/webhook</code></p>'+
+    field('Token de acesso da Meta','waToken',data.whatsapp.token,'maxlength="300"')+
+    field('Token de verificação do webhook','waVerifyToken',data.whatsapp.verifyToken,'maxlength="200"')+
+    field('Segredo do app (assinatura das mensagens)','waAppSecret',data.whatsapp.appSecret,'maxlength="200"')+
+    field('Pausa da IA após resposta da equipe (horas)','waPauseHours',data.whatsapp.pauseHours,'type="number" min="1" max="72" required')+
+    field('Personalidade do atendente','waPersonality',data.whatsapp.personality,'maxlength="600" placeholder="Ex.: atendente simpático, fala curto, chama o cliente pelo nome"')+
+    '<label>Regras da casa<textarea name="waRules" maxlength="1200" rows="3" placeholder="Ex.: não prometa desconto; se pedirem algo fora do cardápio, chame a equipe.">'+escape(data.whatsapp.rules||'')+'</textarea></label>'+
+    field('URL da API de IA (compatível com OpenAI)','aiBaseUrl',data.whatsapp.aiBase,'maxlength="200" placeholder="https://api.openai.com/v1"')+
+    field('Chave da API de IA','aiKey',data.whatsapp.aiKey,'maxlength="300"')+
+    field('Modelo','aiModel',data.whatsapp.aiModel,'maxlength="120" placeholder="gpt-4o-mini"')+
+    '<button class="button">Salvar atendente</button><p class="error" role="alert"></p></form>':'')+'</div>';
   if (state.tab==='Promoções') return '<div class="compact">'+bannerForm()+couponForm()+'</div>';
   if (flux && state.tab==='Financeiro') return panels.finance();
   if (flux && state.tab==='Compras') return panels.purchasing();
   if (flux && state.tab==='Entregas') return panels.deliveries();
   if (flux && state.tab==='Clientes') return panels.customers();
+  if (flux && state.tab==='Atendimento') return panels.atendimento();
   if (flux && state.tab==='Reservas') return panels.reservations();
   if (flux && state.tab==='Equipe') return panels.team();
   if (orderTabs.includes(state.tab)) {
@@ -567,7 +582,8 @@ const staffSections = {
   Entregas:['Entregadores','Distribua as entregas e faça o acerto do turno.'],
   Clientes:['Clientes e fidelidade','Base de clientes, aniversários, cashback e clientes sumidos.'],
   Reservas:['Reservas de mesa','Agenda do dia: confirmação, chegada e no-show.'],
-  Equipe:['Equipe e comissões','Garçons, comissão por venda e relatório do período.']
+  Equipe:['Equipe e comissões','Garçons, comissão por venda e relatório do período.'],
+  Atendimento:['Atendimento no WhatsApp','A IA conversa com seus clientes no WhatsApp. Acompanhe, assuma ou devolva a conversa.']
 };
 const navIcons = {
   Pedidos:'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
@@ -591,6 +607,7 @@ const navIcons = {
   Compras:'<path d="M4 7h16l-1.5 12a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z"/><path d="M8.5 10V6a3.5 3.5 0 0 1 7 0v4"/>',
   Entregas:'<circle cx="12" cy="6" r="3"/><path d="M12 9v4M12 13l-4 7M12 13l4 7"/><path d="M7 17h4"/>',
   Clientes:'<circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6"/><path d="M15.5 14.5c2.6.4 4.5 2.6 4.5 5.5"/>',
+  Atendimento:'<path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.7-1.2A9 9 0 1 0 12 3z"/><path d="M8.5 10.5h7M8.5 14h4.5"/>',
   Reservas:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/>',
   Equipe:'<circle cx="12" cy="7" r="3"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/><path d="M12 14v3M10.5 16h3"/>'
 };
@@ -625,16 +642,18 @@ async function refreshStaff(soft=false) {
       kdsBoard.outerHTML = panels.kdsBoard(data,panels.kdsFilter(data));
     const map = document.querySelector('#tables-map-wrap');
     if (map && !modal.open && !map.contains(document.activeElement)) map.outerHTML = panels.tableMap(data);
+    const waPanel = document.querySelector('#atendimento-panel');
+    if (waPanel && !modal.open && !waPanel.contains(document.activeElement)) panels.refreshAtendimento(waPanel).catch(()=>{});
     return;
   }
   const feats = new Set(data.features||[]);
   const tabFeature = {KDS:'kds',Mesas:'mesas',Caixa:'caixa',Faturamento:'caixa',Estoque:'estoque','Análise':'analise','Promoções':'promocoes',
-    Compras:'compras',Entregas:'motoboys',Clientes:'crm',Reservas:'reservas',Equipe:'equipe',Financeiro:'financeiro'};
+    Compras:'compras',Entregas:'motoboys',Clientes:'crm',Reservas:'reservas',Equipe:'equipe',Financeiro:'financeiro',Atendimento:'atendimento'};
   const operatorTabs = new Set(['Pedidos','Delivery','Balcão','PDV','KDS','Mesas']);
   let groups = data.unit ? [
     ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV','KDS']:[]),...(data.unit.salon?(flux?['Mesas','Reservas']:['Garçom','Mesas']):[])]],
     ['Loja',['Cardápio','Promoções']],
-    ['Gestão',[...(flux?['Caixa','Estoque','Compras','Análise']:[]),'Financeiro','Entregas','Clientes','Equipe','Faturamento','Configurações']]
+    ['Gestão',[...(flux?['Caixa','Estoque','Compras','Análise']:[]),'Financeiro','Entregas','Clientes','Atendimento','Equipe','Faturamento','Configurações']]
   ] : [['Rede',['Unidades',...(feats.has('matriz')?['Matriz']:[]),...(feats.has('catalogo')?['Catálogo']:[])]]];
   groups = groups.map(([label,items])=>[label,items.filter(tab=>{
     if (data.role==='operador' && !operatorTabs.has(tab)) return false;
@@ -931,6 +950,15 @@ document.addEventListener('click',async event=>{
       panels.refreshDeliveries(document.querySelector('#deliveries-panel')).catch(()=>{});
       notice('Entregador removido.');
     }
+    if (flux && action==='wa-open') {
+      panels.waOpen(Number(id));
+      panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
+    }
+    if (flux && action==='wa-mode') {
+      await api(staffPath('conversation-mode'),{id:Number(id),mode:target.dataset.mode});
+      panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
+      notice(target.dataset.mode==='ai'?'Conversa devolvida para a IA.':'Você assumiu a conversa. A IA pausou por enquanto.');
+    }
     if (flux && action==='customer-filter') {
       panels.crm.filter = target.dataset.filter;
       panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
@@ -1114,6 +1142,17 @@ document.addEventListener('submit',async event=>{
       const photo = await readImage(input.photo);
       await api(staffPath('product'),{...input,photo,removePhoto:!!input.removePhoto,price:Math.round(Number(input.price)*100),salon:!!input.salon,delivery:!!input.delivery});
       await refreshStaff(); notice('Produto salvo.');
+    }
+    if (flux && kind==='wa-reply') {
+      await api(staffPath('conversation-reply'),{id:Number(input.id),text:input.text});
+      panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
+      notice('Mensagem enviada no WhatsApp.');
+    }
+    if (flux && kind==='whatsapp') {
+      await api(staffPath('panel'),{waToken:input.waToken,waVerifyToken:input.waVerifyToken,waAppSecret:input.waAppSecret,
+        waPauseHours:Number(input.waPauseHours),waPersonality:input.waPersonality,waRules:input.waRules,
+        aiBaseUrl:input.aiBaseUrl,aiKey:input.aiKey,aiModel:input.aiModel});
+      await refreshStaff(); notice('Atendente de WhatsApp salvo.');
     }
     if (flux && kind==='panel') {
       await api(staffPath('panel'),{kdsTarget:Number(input.kdsTarget),tableWarn:Number(input.tableWarn),tableAlert:Number(input.tableAlert),
