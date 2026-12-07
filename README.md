@@ -1,6 +1,6 @@
 # Flux Template
 
-Sistema completo para restaurante, pronto para virar o site de um cliente: cardápio digital, pedido por QR Code na mesa, delivery próprio, PDV de balcão, painel da equipe com fila de preparo, cozinha em kanban (KDS), mapa de mesas em tempo real, caixa por turno, estoque com ficha técnica e CMV, análise de vendas, impressão de comandas e tickets, promoções em banner e relatório de faturamento.
+Sistema completo para restaurante, pronto para virar o site de um cliente: cardápio digital, pedido por QR Code na mesa, delivery próprio, PDV de balcão, painel da equipe com fila de preparo, cozinha em kanban (KDS), mapa de mesas em tempo real, caixa por turno, estoque com ficha técnica e CMV, compras com sugestão de reposição, contas a pagar e receber com DRE, entregadores com acerto de turno, reservas de mesa, comissão de garçom, clientes com cashback e cupons de desconto, Pix com QR Code no pedido, análise de vendas, impressão de comandas e tickets, promoções em banner e relatório de faturamento.
 
 Feito a partir de um sistema real em produção, com a identidade genérica: tudo que muda de um restaurante para outro está em arquivos de configuração.
 
@@ -26,7 +26,15 @@ Instale as dependências com `npm ci` e execute `npm start` (Node.js 22.13 ou su
 - **Análise.** A aba **Análise** compara o período (hoje, 7, 30 ou 90 dias, ou datas livres) com o período anterior: vendas, ticket médio, cancelamentos, CMV e margem, tempos de fila, preparo e entrega (média, mediana e P90), mapa de movimento por dia e hora, ranking de produtos e histórico de pedidos, tudo com exportação em CSV.
 - **Faturamento.** Selecione o canal e as datas inicial e final. As vendas usam a data do pedido; os recebimentos, a data do lançamento. **Todos os canais** mostra as saídas gerais e o saldo do caixa. A exportação CSV usa os filtros aplicados.
 - **Configurações do painel.** Em **Configurações**, ajuste a meta de tempo do KDS, os avisos de mesa parada e as colunas do kanban, sem tocar em código.
-- **Gestão.** Edite produtos, fotos, preços, disponibilidade por canal, banners, mesas, taxa de entrega e dados da loja.
+- **Financeiro.** A aba **Financeiro** junta contas a pagar e a receber (com vencimento, categoria, pagamento e reabertura), o DRE do período (receita, CMV, margem bruta, saídas, contas quitadas e resultado) e o fluxo de caixa dos próximos 30 dias, com o dinheiro esperado em gaveta e as contas vencidas.
+- **Compras.** A aba **Compras** cadastra fornecedores e pedidos de compra por ingrediente. Ao receber a compra, o estoque entra automaticamente (com histórico em movimentações) e o custo do ingrediente é atualizado. A **sugestão de compra** lista o que está abaixo do estoque mínimo e quanto comprar para voltar ao dobro do mínimo.
+- **Entregadores.** A aba **Entregas** cadastra motoboys, distribui as entregas em andamento com a taxa de cada uma e faz o **acerto do período**: entregas, taxas a pagar ao entregador, dinheiro em espécie a recolher dele e total entregue.
+- **Clientes e fidelidade.** Todo pedido com telefone entra na base de clientes. A aba **Clientes** mostra pedidos, total gasto, último pedido e saldo de cashback, com filtros de aniversariantes do mês, clientes sumidos (30+ dias) e clientes com saldo. O **cashback** é configurável em percentual (0% desliga): a cada pedido entregue o cliente acumula e pode usar como desconto no próximo pedido; cancelamentos devolvem o saldo usado.
+- **Cupons.** Na aba **Promoções**, crie cupons de desconto em percentual ou valor fixo, com pedido mínimo e validade opcionais. O cliente digita o código no checkout e o desconto aparece no acompanhamento do pedido.
+- **Reservas.** A aba **Reservas** agenda mesas por dia e horário, com nome, telefone, número de pessoas e mesa opcional, e acompanha o fluxo confirmada, sentou, no-show e cancelada.
+- **Equipe e comissões.** A aba **Equipe** cadastra garçons com comissão percentual. O PDV e o lançamento de mesa permitem escolher o garçom, e o relatório do período mostra pedidos, vendas e comissão a pagar de cada um.
+- **Pix no pedido.** Com a chave Pix da unidade preenchida em **Configurações**, o pedido de delivery com pagamento em Pix mostra ao cliente o QR Code e o código copia e cola com o valor exato, direto na tela de acompanhamento.
+- **Gestão.** Edite produtos, fotos, preços, disponibilidade por canal, banners, mesas, taxa de entrega, chave Pix e dados da loja.
 - **Rede (matriz).** O painel sem unidade selecionada (`/admin`, senha `FLUX_MANAGER_PASSWORD`) é o acesso do dono: abre o painel de qualquer unidade, cria unidades e mostra duas abas exclusivas. **Visão matriz** consolida faturamento, ticket médio, CMV, margem, despesas e cancelamentos de todas as unidades no período, com ranking por loja, situação do caixa de cada uma e gráfico diário da rede. **Catálogo central** edita nome, categoria, descrição e preço uma vez e replica para todas as unidades; ao salvar, a caixa "preço p/ todas" define se o preço é aplicado em toda a rede ou se os preços locais já ajustados são preservados. Produtos novos entram em todas as unidades automaticamente.
 - **Papéis.** Cada unidade pode ter senhas com papéis diferentes: `gerente` (acesso completo à unidade) e `operador` (só opera: pedidos, KDS, mesas, PDV e recebimentos). A senha da matriz é sempre de dono e enxerga tudo.
 
@@ -38,9 +46,9 @@ Para operar fora do computador local, hospede com Node.js 22.13 ou superior, HTT
 - `FLUX_MANAGER_PASSWORD`: senha da matriz (dono), de 12 a 256 caracteres e distinta das senhas das unidades. Sem unidade selecionada em `/admin`, dá acesso à visão matriz, ao catálogo central e ao painel de qualquer unidade.
 - `FLUX_PUBLIC_URL`: a origem HTTPS que os clientes abrirão.
 - `FLUX_HOST`, `FLUX_PORT` e `FLUX_DB`: interface, porta e caminho do SQLite, se precisar mudar os padrões.
-- `FLUX_FEATURES`: para clientes menores, liste as funções que ficam ativas, separadas por vírgula: `kds,mesas,caixa,financeiro,estoque,analise,promocoes,matriz,catalogo`. Vazio (padrão) ativa tudo. Funções fora da lista somem da navegação e as rotas correspondentes deixam de responder.
+- `FLUX_FEATURES`: para clientes menores, liste as funções que ficam ativas, separadas por vírgula: `kds,mesas,caixa,financeiro,estoque,analise,promocoes,matriz,catalogo,compras,motoboys,crm,reservas,equipe`. Vazio (padrão) ativa tudo. Funções fora da lista somem da navegação e as rotas correspondentes deixam de responder.
 
-Faça backup regular do banco. Antes de receber pedidos reais, confirme no painel a taxa de entrega, revise a disponibilidade dos itens e teste a impressora. Pix, cartão e dinheiro são registros de recebimento; não há cobrança online.
+Faça backup regular do banco. Antes de receber pedidos reais, confirme no painel a taxa de entrega, revise a disponibilidade dos itens e teste a impressora. Cartão e dinheiro são registros de recebimento; com a chave Pix configurada, o cliente paga pelo QR Code ou copia e cola gerado no próprio pedido (a confirmação do recebimento continua manual).
 
 ### Postgres para volumes maiores
 
