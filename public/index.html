@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141210" id="meta-theme">
+  <meta name="description" content="Cardápio digital, pedidos por QR Code na mesa e delivery." id="meta-description">
+  <title>Cardápio digital</title>
+  <link rel="icon" href="/assets/logo.svg" id="favicon">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/brand.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body class="flux">
+  <div class="k-progress" id="k-progress" aria-hidden="true"></div>
+  <div class="k-loader" id="k-loader" aria-hidden="true">
+    <div class="k-loader-box">
+      <img class="k-loader-logo" src="/assets/logo.svg" alt="" data-brand-logo>
+      <div class="k-loader-name" id="loader-name"></div>
+      <div class="k-loader-bar"><b></b></div>
+      <small id="loader-tagline"></small>
+    </div>
+  </div>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+  <header class="top">
+    <a class="brand" href="/" id="brand-top"><img src="/assets/logo.svg" alt="" data-brand-logo><span></span></a>
+    <nav aria-label="Principal"><a href="/#cardapio">Cardápio</a><a href="/delivery">Delivery</a><a href="/admin">Área da equipe</a></nav>
+    <a class="button top-visit" href="#cardapio">Ver cardápio</a>
+    <button class="top-action" id="top-order" hidden>Meu pedido <span id="top-count">0</span></button>
+  </header>
+  <main id="conteudo"></main>
+  <footer>
+    <a class="brand" href="/" id="brand-footer"><img src="/assets/logo.svg" alt="" data-brand-logo><span></span></a>
+    <div class="row" id="footer-links"></div>
+  </footer>
+  <dialog id="modal"></dialog>
+  <div id="notice" role="status"></div>
+  <script type="module">
+    import { brand } from '/brand.mjs';
+    // Identidade aplicada a partir de public/brand.mjs
+    document.title = brand.name;
+    document.getElementById('meta-theme').content = brand.themeColor;
+    document.getElementById('meta-description').content = brand.metaDescription;
+    document.getElementById('favicon').href = brand.logo;
+    for (const img of document.querySelectorAll('[data-brand-logo]')) img.src = brand.logo;
+    document.querySelector('#brand-top').setAttribute('aria-label', brand.name + ', início');
+    document.querySelector('#brand-top span').textContent = brand.name;
+    document.querySelector('#brand-footer span').textContent = brand.name + (brand.city ? ' · ' + brand.city : '');
+    const loaderName = document.getElementById('loader-name');
+    for (const letter of brand.name.replace(/\s+/g, ' ').trim()) {
+      const i = document.createElement('i');
+      i.textContent = letter === ' ' ? ' ' : letter;
+      loaderName.append(i);
+    }
+    document.getElementById('loader-tagline').textContent = [brand.tagline, brand.city].filter(Boolean).join(' · ');
+    const links = [];
+    if (brand.instagram) links.push(['Instagram', brand.instagram]);
+    if (brand.whatsapp) links.push(['WhatsApp', brand.whatsapp]);
+    if (brand.externalMenu) links.push(['Pedidos externos', brand.externalMenu]);
+    const footer = document.getElementById('footer-links');
+    for (const [label, url] of links) {
+      const a = document.createElement('a');
+      a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = label;
+      footer.append(a);
+    }
+    if (!links.length) footer.remove();
+  </script>
+  <script>
+    (function () {
+      var loader = document.getElementById('k-loader');
+      var progress = document.getElementById('k-progress');
+      if (progress) {
+        var tick = function () {
+          var max = document.documentElement.scrollHeight - innerHeight;
+          progress.style.transform = 'scaleX(' + (max > 0 ? Math.min(1, scrollY / max) : 0) + ')';
+        };
+        addEventListener('scroll', tick, { passive: true });
+        addEventListener('resize', tick);
+        tick();
+      }
+      if (loader) {
+        var t0 = Date.now();
+        var hide = function () {
+          if (!loader.parentNode) return;
+          loader.classList.add('done');
+          setTimeout(function () { loader.remove(); }, 650);
+        };
+        addEventListener('load', function () { setTimeout(hide, Math.max(0, 1150 - (Date.now() - t0))); });
+        setTimeout(hide, 4500);
+      }
+    })();
+  </script>
+</body>
+</html>
