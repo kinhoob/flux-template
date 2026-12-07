@@ -293,3 +293,9 @@ body.flux::after {content:"";position:fixed;inset:0;pointer-events:none;z-index:
 .flux .tracking-card summary {color:var(--cream);padding:.25rem 0}
 .flux .tracking-card .line {border-color:var(--line)}
 .flux .tracking-card select {color-scheme:dark;background:#221a17;color:var(--cream);border-color:#8c6d60}
+
+/* Menu lateral compacto e recolhível (desktop) */
+@media(min-width:741px){
+  .flux .admin-nav .button {font-size:.75rem;letter-spacing:.02em;border-width:1px}
+  .flux .admin-nav-group p {font-size:.6rem;margin:.15rem .45rem 0}
+}
