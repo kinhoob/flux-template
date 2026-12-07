@@ -244,8 +244,69 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
         button('Próxima →','ana-page','data-page="'+(ana.page+1)+'"','outline mini'+(ana.page>=r.history.pages?' disabled':''))+'</div>':'')+'</section>';
   }
 
+      // ---------- Matriz ----------
+  let matrixDays = 0;
+  function matrix() {
+    const quick = [[0,'Hoje'],[6,'7 dias'],[29,'30 dias'],[89,'90 dias']];
+    return '<div class="panel ana-filters"><div class="row ana-quick">'+quick.map(([d,l])=>
+      button(l,'matrix-period','data-days="'+d+'" aria-pressed="'+(d===matrixDays)+'"','outline mini')).join('')+'</div></div>'+
+      '<div id="matrix-panel" class="stack"><p class="subtle">Carregando visão matriz…</p></div>';
+  }
+  async function refreshMatrix(el) {
+    const to = localISO(new Date());
+    const from = localISO(new Date(Date.now()-matrixDays*864e5));
+    const r = await api(staffPath('matrix')+'&from='+from+'&to='+to+'&tz='+new Date().getTimezoneOffset());
+    const t = r.totals;
+    const pct = v => (v*100).toFixed(1).replace('.',',')+'%';
+    const maxDay = Math.max(1,...r.daily.map(d=>d.sales));
+    const bars = r.daily.map(d=>'<div class="ana-bar" title="'+d.date+': '+brl(d.sales)+'">'+
+      '<i style="height:'+Math.round(d.sales/maxDay*100)+'%"></i>'+
+      '<span>'+dayFmt.format(new Date(d.date+'T12:00:00'))+'</span></div>').join('');
+    el.innerHTML =
+      '<section class="panel"><h3>Rede consolidada <span class="subtle">'+r.range.from+' → '+r.range.to+'</span></h3>'+
+      '<div class="grid finance">'+
+      '<div><span>Faturamento</span><strong>'+brl(t.sales)+'</strong><small>'+t.orders+' pedidos</small></div>'+
+      '<div><span>Ticket médio</span><strong>'+brl(t.ticket)+'</strong><small>rede</small></div>'+
+      '<div><span>CMV</span><strong>'+brl(t.cmv)+'</strong><small>'+(t.sales?pct(t.cmv/t.sales)+' das vendas':'—')+'</small></div>'+
+      '<div><span>Margem</span><strong>'+brl(t.margin)+'</strong><small>após CMV</small></div>'+
+      '<div><span>Despesas</span><strong>'+brl(t.expenses)+'</strong><small>no período</small></div>'+
+      '<div><span>Cancelamento</span><strong>'+pct(t.cancelRate)+'</strong><small>'+t.cancelled+' de '+t.received+'</small></div>'+
+      '</div></section>'+
+      '<section class="panel"><h3>Unidades no período</h3>'+(r.units.length?'<div class="table-scroll"><table class="data-table"><thead><tr><th>Unidade</th><th>Pedidos</th><th>Faturamento</th><th>Ticket</th><th>CMV</th><th>Margem</th><th>Despesas</th><th>Canc.</th><th>Caixa</th></tr></thead><tbody>'+
+      r.units.map(u=>'<tr><td>'+escape(u.name)+'</td><td>'+u.orders+'</td><td>'+brl(u.sales)+'</td><td>'+brl(u.ticket)+'</td><td>'+brl(u.cmv)+'</td><td>'+brl(u.margin)+'</td><td>'+brl(u.expenses)+'</td><td>'+(u.cancelRate*100).toFixed(0)+'%</td><td>'+(u.cashOpen?'<span class="pos">aberto</span>':'<span class="subtle">fechado</span>')+'</td></tr>').join('')+
+      '</tbody></table></div>':'<p>Nenhuma unidade cadastrada.</p>')+'</section>'+
+      '<section class="panel"><h3>Faturamento da rede por dia</h3><div class="ana-chart">'+bars+'</div></section>';
+  }
+
+  // ---------- Catálogo central ----------
+  function catalog() {
+    return '<div id="catalog-panel" class="stack"><p class="subtle">Carregando catálogo…</p></div>';
+  }
+  async function refreshCatalog(el) {
+    const r = await api(staffPath('catalog'));
+    el.innerHTML =
+      '<section class="panel"><h3>Novo produto para toda a rede</h3>'+
+      '<form data-form="catalog-new" class="row ana-form">'+field('Nome','name','','required maxlength="120"')+
+      field('Categoria','category','','maxlength="60"')+field('Descrição','description','','maxlength="300"')+
+      field('Preço (R$)','price','','type="number" min="0" step="0.01" required')+
+      '<button class="button">Adicionar em todas as unidades</button><p class="error" role="alert"></p></form></section>'+
+      '<section class="panel"><h3>Produtos da rede <span class="subtle">'+r.units.length+' unidades</span></h3>'+(r.products.length?'<div class="table-scroll"><table class="data-table catalog-table"><thead><tr><th>Produto</th><th>Categoria</th><th>Preço (R$)</th><th>Unidades</th><th></th></tr></thead><tbody>'+
+      r.products.map(p=>'<tr><td colspan="5" class="catalog-cell"><form data-form="catalog-row" class="row catalog-edit">'+
+        '<input type="hidden" name="id" value="'+p.id+'">'+
+        '<input name="name" value="'+attr(p.name)+'" required maxlength="120" title="Nome do produto">'+
+        '<input name="category" value="'+attr(p.category)+'" maxlength="60" title="Categoria">'+
+        '<input name="description" value="'+attr(p.description)+'" maxlength="300" placeholder="Descrição" title="Descrição">'+
+        '<input name="price" type="number" min="0" step="0.01" value="'+(p.maxPrice===null?'':(p.maxPrice/100).toFixed(2))+'" title="Preço em R$">'+
+        '<span class="subtle">'+p.units+' un.</span>'+
+        '<label class="subtle" title="Aplicar o preço em todas as unidades"><input type="checkbox" name="applyAll" checked> preço p/ todas</label>'+
+        '<button class="button mini">Salvar</button><p class="error" role="alert"></p></form></td></tr>').join('')+
+      '</tbody></table></div>':'<p>Nenhum produto cadastrado.</p>')+'</section>';
+  }
+
   return {
     kds, kdsBoard, tableMap, cash, refreshCash, inventory, refreshInventory, analytics, refreshAnalytics,
+    matrix, refreshMatrix, catalog, refreshCatalog,
+    setMatrixDays(days) { matrixDays = days; },
     anaState: ana, anaQuery, invState: inv,
     anaPeriod(key) {
       const now = new Date();
@@ -259,7 +320,7 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
         target:Number(input.target)||20,page:1});
     },
     kdsFilter(data) {
-      return {channel:document.querySelector('#kds-channel')?.value||'all', q:document.querySelector('#kds-q')?.value||''};
+  return {channel:document.querySelector('#kds-channel')?.value||'all', q:document.querySelector('#kds-q')?.value||''};
     }
   };
 }
