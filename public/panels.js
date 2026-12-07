@@ -468,6 +468,36 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
     const months = Math.max(1,(Date.now()-Date.parse(c.firstOrder.replace(' ','T')+'Z'))/(30*864e5));
     return (c.orders/months).toFixed(1).replace('.',',');
   };
+  const atend = {selected:0};
+  function atendimento() {
+    return '<div id="atendimento-panel"><p class="subtle">Carregando conversas…</p></div>';
+  }
+  function waOpen(id) { atend.selected = Number(id); }
+  const waPaused = c => c.mode==='human' && Number(c.human_until)>Date.now();
+  const waPill = c => waPaused(c) ? '<span class="pill">equipe</span>' : '<span class="pill preparing">IA</span>';
+  async function refreshAtendimento(el) {
+    const d = await api(staffPath('conversations'));
+    const convs = d.conversations;
+    if (atend.selected && !convs.some(c=>c.id===atend.selected)) atend.selected = 0;
+    let thread = '<div class="panel wa-thread"><p class="subtle">Escolha uma conversa para ver as mensagens.</p></div>';
+    if (atend.selected) {
+      const t = await api(staffPath('conversation')+'&id='+atend.selected);
+      const c = t.conversation;
+      thread = '<div class="panel wa-thread"><div class="row bar"><div><h3>'+escape(c.name||c.phone)+'</h3><p class="subtle">'+escape(c.phone)+'</p></div>'+waPill(c)+'</div>'+
+        '<div class="wa-bubbles">'+t.messages.map(m=>'<div class="wa-bubble '+(m.direction==='in'?'in':'out')+'"><p>'+escape(m.body)+'</p>'+
+          '<small>'+(m.direction==='in'?'Cliente':m.actor==='equipe'?'Equipe':'IA')+' · '+dateLabel(m.created)+'</small></div>').join('')+'</div>'+
+        '<div class="row">'+(waPaused(c)?button('Devolver para a IA','wa-mode','data-id="'+c.id+'" data-mode="ai"','mini'):button('Assumir conversa','wa-mode','data-id="'+c.id+'" data-mode="human"','outline mini'))+'</div>'+
+        '<form class="row wa-reply" data-form="wa-reply"><input type="hidden" name="id" value="'+c.id+'">'+
+        '<input name="text" required maxlength="2000" placeholder="Responder como equipe…" autocomplete="off"><button class="button mini">Enviar</button><p class="error" role="alert"></p></form></div>';
+    }
+    el.innerHTML = '<div class="wa-layout"><div class="panel wa-list"><h3>Conversas</h3>'+
+      (convs.length?convs.map(c=>'<button type="button" class="wa-conv'+(c.id===atend.selected?' active':'')+'" data-action="wa-open" data-id="'+c.id+'">'+
+        '<span class="row bar"><strong>'+escape(c.name||c.phone)+'</strong>'+waPill(c)+'</span>'+
+        '<small>'+escape(c.last_in||'sem mensagens')+'</small></button>').join(''):
+        '<p class="subtle">Nenhuma conversa ainda. Quando um cliente chamar no WhatsApp, a conversa aparece aqui.</p>')+'</div>'+thread+'</div>';
+    const b = el.querySelector('.wa-bubbles');
+    if (b) b.scrollTop = b.scrollHeight;
+  }
   function customers() {
     return '<div id="customers-panel" class="stack"><p class="subtle">Carregando clientes…</p></div>';
   }
@@ -589,6 +619,7 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
     matrix, refreshMatrix, catalog, refreshCatalog,
     finance, refreshFinance, purchasing, refreshPurchasing, deliveries, refreshDeliveries,
     customers, refreshCustomers, reservations, refreshReservations, team: teamView, refreshTeam,
+    atendimento, refreshAtendimento, waOpen,
     fin, buy, del, resv, teamState: teamSt, crm,
     setMatrixDays(days) { matrixDays = days; },
     anaState: ana, anaQuery, invState: inv,
