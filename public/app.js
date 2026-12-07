@@ -1,4 +1,5 @@
 import { createOperations, paymentNames } from './ops.js';
+import { createPanels } from './panels.js';
 import { brand } from './brand.mjs';
 
 const main = document.querySelector('main');
@@ -34,10 +35,17 @@ const lines = (items) => items.map(item => '<div class="line"><span class="item-
 const nextStatus = status => ({received:'preparing',preparing:'ready',ready:'delivered'})[status];
 const terminal = status => status==='delivered' || status==='cancelled';
 const operations = flux ? createOperations({escape,brl,button,opt,field,dateLabel,channels}) : null;
+const panels = flux ? createPanels({escape,attr,brl,button,opt,field,dateLabel,channels,statuses,api,staffPath,notice}) : null;
 function staffView() {
   document.querySelector('#staff-content').innerHTML = staffPage();
   const pos = document.querySelector('[data-form="pos"]');
   if (pos) operations.refreshPos(pos,data);
+  const cashPanel = document.querySelector('#cash-panel');
+  if (cashPanel) panels.refreshCash(cashPanel).catch(error=>{ cashPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
+  const inventoryPanel = document.querySelector('#inventory-panel');
+  if (inventoryPanel) panels.refreshInventory(inventoryPanel,data).catch(error=>{ inventoryPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
+  const analyticsPanel = document.querySelector('#analytics-panel');
+  if (analyticsPanel) panels.refreshAnalytics(analyticsPanel).catch(error=>{ analyticsPanel.innerHTML='<p class="error">'+escape(error.message)+'</p>'; });
 }
 const heading = (tag,title) => '<div><div class="eyebrow">'+escape(tag)+'</div><h2>'+escape(title)+'</h2></div>';
 const tracking = {orders:[],selected:null,controller:null};
@@ -353,6 +361,7 @@ function orderScope() {
     (!state.tableFilter || o.table_id===state.tableFilter));
 }
 const orderTabs = ['Pedidos','Delivery',...(flux?['Balcão']:[])];
+const pollTabs = [...orderTabs,...(flux?['KDS','Mesas']:[])];
 function orderCounts() {
   const counts = Object.fromEntries(Object.keys(statuses).map(status=>[status,0]));
   for (const order of orderScope()) counts[order.status]++;
@@ -437,7 +446,14 @@ async function readImage(file) {
 }
 function staffContent() {
   if (!data.unit) return '<div class="stack">'+unitCards(data.units,true)+(data.manager?'<div class="stack compact"><h3>Nova unidade</h3>'+unitForm()+'</div>':'')+'</div>';
-  if (state.tab==='Configurações') return '<div class="compact">'+unitForm(data.unit)+'</div>';
+  if (state.tab==='Configurações') return '<div class="compact">'+unitForm(data.unit)+
+    (flux?'<form class="panel" data-form="panel"><h3>Painel e salão</h3>'+
+    field('Meta de fila/preparo no KDS (min)','kdsTarget',data.panel?.kdsTarget ?? 20,'type="number" min="5" max="180" required')+
+    field('Aviso de mesa parada (min)','tableWarn',data.panel?.tableWarn ?? 30,'type="number" min="5" max="240" required')+
+    field('Alerta de mesa parada (min)','tableAlert',data.panel?.tableAlert ?? 60,'type="number" min="5" max="480" required')+
+    '<div class="checkboxes">'+checkbox('kdsSound','Alerta sonoro de novo pedido ativado por padrão',data.panel?.kdsSound ?? true)+
+    checkbox('kdsDelivered','Mostrar coluna de entregues no KDS',data.panel?.kdsDelivered ?? false)+'</div>'+
+    '<button class="button">Salvar configurações do painel</button><p class="error" role="alert"></p></form>':'')+'</div>';
   if (state.tab==='Promoções') return '<div class="compact">'+bannerForm()+'</div>';
   if (orderTabs.includes(state.tab)) {
     const filter = state.tab==='Pedidos' && data.tables.length ? '<label class="table-filter">Filtrar por mesa<select id="table-filter">'+
@@ -445,12 +461,17 @@ function staffContent() {
     return orderFilters()+filter+'<div id="staff-orders" class="order-results">'+orders()+'</div>';
   }
   if (state.tab==='Cardápio') return productsForm();
+  if (flux && state.tab==='KDS') return panels.kds(data,panels.kdsFilter(data));
+  if (flux && state.tab==='Caixa') return panels.cash();
+  if (flux && state.tab==='Estoque') return panels.inventory();
+  if (flux && state.tab==='Análise') return panels.analytics(data);
   if (flux && state.tab==='PDV') return operations.pos(data);
   if (flux && state.tab==='Faturamento') return operations.finance(data);
-  if (state.tab==='Mesas') return '<div class="split"><form class="panel" data-form="table"><h3>Cadastrar mesa</h3>'+field('Número ou nome','label','','required maxlength="35"')+
-    '<button class="button">Cadastrar mesa</button><p class="error" role="alert"></p></form><div class="panel"><h3>Mesas cadastradas</h3>'+
+  if (state.tab==='Mesas') return '<div class="stack"><form class="panel compact" data-form="table"><h3>Cadastrar mesa</h3>'+field('Número ou nome','label','','required maxlength="35"')+
+    '<button class="button">Cadastrar mesa</button><p class="error" role="alert"></p></form>'+
+    '<section class="panel"><h3>Mapa do salão</h3>'+(flux?panels.tableMap(data):
     data.tables.map(t=>'<div class="line"><span>Mesa '+escape(t.label)+'</span><div class="row">'+(t.active?button('QR Code','qr','data-id="'+t.id+'"','mini'):'')+
-    button(t.active?'Desativar':'Ativar','table-toggle','data-id="'+t.id+'"','outline mini')+'</div></div>').join('')+'</div></div>';
+    button(t.active?'Desativar':'Ativar','table-toggle','data-id="'+t.id+'"','outline mini')+'</div></div>').join(''))+'</section></div>';
   if (state.tab==='Garçom') return !data.tables.some(t=>t.active) ? '<p>Cadastre uma mesa ativa para lançar um pedido.</p>' :
     '<form class="panel compact" data-form="waiter"><label>Mesa<select name="tableId">'+data.tables.filter(t=>t.active).map(t=>opt(t.id,t.label)).join('')+'</select></label>'+
     field('Nome do cliente','customer','','required maxlength="80"')+field('Telefone com DDD','phone','','required type="tel" maxlength="35"')+'<h3>Itens do salão</h3>'+
@@ -474,6 +495,10 @@ const staffSections = {
   Cardápio:['Cardápio','Edite os itens, as fotos, os preços e a disponibilidade.'],
   Promoções:['Banners promocionais','Publique os banners que aparecem no início do cardápio e do delivery.'],
   Faturamento:['Faturamento',flux?'Acompanhe vendas, recebimentos e saídas por período.':'Consulte os valores dos pedidos entregues e em aberto.'],
+  KDS:['Cozinha · KDS','Kanban de produção: recebidos, em preparo e prontos, com alerta de tempo.'],
+  Caixa:['Caixa','Abertura, sangria, suprimento e fechamento do turno.'],
+  Estoque:['Estoque e CMV','Ingredientes, ficha técnica dos pratos e custo por venda.'],
+  Análise:['Análise de vendas','Indicadores do período, tempos da operação e ranking de produtos.'],
   Configurações:['Configurações','Edite endereço, horário, canais de atendimento e taxa de entrega.']
 };
 function staffNavigation(groups) {
@@ -498,12 +523,17 @@ async function refreshStaff(soft=false) {
     const board = document.querySelector('#staff-orders');
     if (board) updateOrderFilters();
     if (board && data.unit && !board.contains(document.activeElement) && !modal.open) board.innerHTML = orders();
+    const kdsBoard = document.querySelector('#staff-kds');
+    if (kdsBoard && !modal.open && !kdsBoard.contains(document.activeElement))
+      kdsBoard.outerHTML = panels.kdsBoard(data,panels.kdsFilter(data));
+    const map = document.querySelector('#tables-map-wrap');
+    if (map && !modal.open && !map.contains(document.activeElement)) map.outerHTML = panels.tableMap(data);
     return;
   }
   const groups = data.unit ? [
-    ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV']:[]),...(data.unit.salon?(flux?['Mesas']:['Garçom','Mesas']):[])]],
+    ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV','KDS']:[]),...(data.unit.salon?(flux?['Mesas']:['Garçom','Mesas']):[])]],
     ['Loja',['Cardápio','Promoções']],
-    ['Gestão',['Faturamento','Configurações']]
+    ['Gestão',[...(flux?['Caixa','Estoque','Análise']:[]),'Faturamento','Configurações']]
   ] : [];
   const tabs = groups.flatMap(([,items])=>items);
   if (data.unit && !tabs.includes(state.tab)) state.tab = 'Pedidos';
@@ -522,6 +552,16 @@ async function login() {
     '<form class="panel compact" data-form="login">'+'<img class="admin-login-logo" src="'+attr(brand.logo)+'" alt="'+attr(brand.name)+'">'+field('Senha','password','','required type="password" autocomplete="current-password"')+
     '<div class="row"><button class="button">Entrar</button>'+(demoAccess?button('Entrar na demonstração','demo','','outline'):'')+'</div><p class="error" role="alert"></p></form>'+
     (!slug?'</div>':'')+'</section>';
+}
+function renderRecipeLines(form) {
+  const panel = document.querySelector('#inventory-panel');
+  const ingredients = JSON.parse(panel?.dataset.ingredients || '[]');
+  let lines = [];
+  try { lines = JSON.parse(form.elements.lines.value || '[]'); } catch {}
+  form.querySelector('#recipe-lines').innerHTML = lines.length ? lines.map(l=>{
+    const ing = ingredients.find(i=>i.id===l.ingredient) || {};
+    return '<div class="line"><span>'+l.quantity+' '+(ing.measure||'')+' · '+escape(ing.name||'')+'</span><strong>'+brl((ing.cost||0)*l.quantity)+'</strong></div>';
+  }).join('') : '<p class="subtle">Sem ingredientes na ficha.</p>';
 }
 document.addEventListener('click',async event=>{
   const target = event.target.closest('button[data-action], #top-order');
@@ -625,6 +665,74 @@ document.addEventListener('click',async event=>{
       const table = data.tables.find(t=>t.id===Number(id));
       await api(staffPath('table'),{label:table.label,active:!table.active}); await refreshStaff();
     }
+    if (flux && action==='move-table') {
+      const order = data.orders.find(o=>o.id===Number(id));
+      const options = data.tables.filter(t=>t.active && t.id!==order.table_id);
+      if (!options.length) { notice('Não há outra mesa ativa.'); return; }
+      show({title:'Trocar mesa · Pedido #'+order.id,content:'<form data-form="move-table"><input type="hidden" name="order" value="'+order.id+'">'+
+        '<p>Mover o pedido de '+escape(order.customer)+' (Mesa '+escape(order.table_label||'?')+') para:</p>'+
+        '<label>Nova mesa<select name="table">'+options.map(t=>opt(t.id,'Mesa '+t.label)).join('')+'</select></label>'+
+        '<button class="button">Confirmar troca</button><p class="error" role="alert"></p></form>'});
+    }
+    if (flux && action==='stock-adjust') {
+      const panel = document.querySelector('#inventory-panel');
+      const ing = JSON.parse(panel?.dataset.ingredients || '[]').find(i=>i.id===Number(id));
+      if (!ing) return;
+      show({title:'Ajustar estoque · '+ing.name,content:'<form data-form="stock-adjust"><input type="hidden" name="ingredient" value="'+ing.id+'">'+
+        '<p>Estoque atual: <strong>'+ing.stock+' '+ing.measure+'</strong></p>'+
+        field('Quantidade (use negativo para saída)','delta','','type="number" step="0.001" required')+
+        field('Motivo','reason','','maxlength="120"')+
+        '<button class="button">Registrar ajuste</button><p class="error" role="alert"></p></form>'});
+    }
+    if (flux && action==='ingredient-edit') {
+      const panel = document.querySelector('#inventory-panel');
+      const ing = JSON.parse(panel?.dataset.ingredients || '[]').find(i=>i.id===Number(id));
+      const form = document.querySelector('[data-form="ingredient"]');
+      if (!ing || !form) return;
+      form.elements.id.value = ing.id;
+      form.elements.name.value = ing.name;
+      form.elements.measure.value = ing.measure;
+      form.elements.cost.value = (ing.cost/100).toFixed(2);
+      form.elements.minStock.value = ing.minStock;
+      form.querySelector('#ingredient-form-title').textContent = 'Editar ingrediente #'+ing.id;
+      form.elements.name.focus();
+    }
+    if (flux && action==='ingredient-remove') {
+      const panel = document.querySelector('#inventory-panel');
+      const ing = JSON.parse(panel?.dataset.ingredients || '[]').find(i=>i.id===Number(id));
+      if (!ing) return;
+      show({title:'Remover ingrediente',content:'<form data-form="ingredient-remove"><input type="hidden" name="id" value="'+ing.id+'">'+
+        '<p>Remover <strong>'+escape(ing.name)+'</strong>? A ficha técnica dos pratos que usam este ingrediente será ajustada.</p>'+
+        '<button class="button">Confirmar remoção</button><p class="error" role="alert"></p></form>'});
+    }
+    if (flux && action==='recipe-add') {
+      const form = target.closest('form');
+      const ingredient = Number(form.elements.ingredient.value);
+      const quantity = Number(form.elements.quantity.value);
+      if (!ingredient || !(quantity>0)) { notice('Selecione o ingrediente e a quantidade.'); return; }
+      let lines = [];
+      try { lines = JSON.parse(form.elements.lines.value || '[]'); } catch {}
+      if (lines.some(l=>l.ingredient===ingredient)) { notice('Ingrediente já está na ficha.'); return; }
+      lines.push({ingredient,quantity});
+      form.elements.lines.value = JSON.stringify(lines);
+      form.elements.quantity.value = '';
+      renderRecipeLines(form);
+    }
+    if (flux && action==='recipe-clear') {
+      const form = target.closest('form');
+      form.elements.lines.value = '[]';
+      renderRecipeLines(form);
+    }
+    if (flux && action==='ana-period') {
+      panels.anaPeriod(target.dataset.period);
+      const form = document.querySelector('[data-form="analytics"]');
+      if (form) { form.elements.from.value = panels.anaState.from; form.elements.to.value = panels.anaState.to; }
+      panels.refreshAnalytics(document.querySelector('#analytics-panel')).catch(error=>notice(error.message));
+    }
+    if (flux && action==='ana-page') {
+      const page = Number(target.dataset.page);
+      if (page>=1) { panels.anaState.page = page; panels.refreshAnalytics(document.querySelector('#analytics-panel')).catch(error=>notice(error.message)); }
+    }
   } catch (error) { notice(error.message); }
 });
 if (flux) document.addEventListener('error',event=>{
@@ -638,6 +746,11 @@ if (flux) document.addEventListener('error',event=>{
   }
 },true);
 if (flux) document.addEventListener('input',event=>{
+  if (event.target.id==='kds-q') {
+    const board = document.querySelector('#staff-kds');
+    if (board) board.outerHTML = panels.kdsBoard(data,panels.kdsFilter(data));
+    return;
+  }
   if (event.target.id==='menu-search') {
     state.search = event.target.value;
     filterMenuBySearch(state.search);
@@ -646,6 +759,17 @@ if (flux) document.addEventListener('input',event=>{
   if (form) operations.refreshPos(form,data,event.target.name==='channel');
 });
 document.addEventListener('change',event=>{
+  if (flux && event.target.id==='kds-channel') {
+    const board = document.querySelector('#staff-kds');
+    if (board) board.outerHTML = panels.kdsBoard(data,panels.kdsFilter(data));
+    return;
+  }
+  if (flux && event.target.id==='recipe-product') {
+    panels.invState.product = Number(event.target.value);
+    const panel = document.querySelector('#inventory-panel');
+    if (panel) panels.refreshInventory(panel,data).catch(error=>notice(error.message));
+    return;
+  }
   if (event.target.id==='tracking-select') {
     const item = tracking.orders.find(order=>order.id===Number(event.target.value));
     if (item) void watchOrder(item);
@@ -719,6 +843,52 @@ document.addEventListener('submit',async event=>{
       await api(staffPath('product'),{...input,photo,removePhoto:!!input.removePhoto,price:Math.round(Number(input.price)*100),salon:!!input.salon,delivery:!!input.delivery});
       await refreshStaff(); notice('Produto salvo.');
     }
+    if (flux && kind==='panel') {
+      await api(staffPath('panel'),{kdsTarget:Number(input.kdsTarget),tableWarn:Number(input.tableWarn),tableAlert:Number(input.tableAlert),
+        kdsSound:!!input.kdsSound,kdsDelivered:!!input.kdsDelivered});
+      await refreshStaff(); notice('Configurações do painel salvas.');
+    }
+    if (flux && kind==='move-table') {
+      await api(staffPath('move-table'),{order:Number(input.order),table:Number(input.table)});
+      modal.close(); await refreshStaff(); notice('Pedido movido de mesa.');
+    }
+    if (flux && kind==='cash-open' || flux && kind==='cash-move' || flux && kind==='cash-close') {
+      await api(staffPath(kind),{...input,
+        initial: input.initial!==undefined ? Math.round(Number(input.initial)*100) : undefined,
+        amount: input.amount!==undefined ? Math.round(Number(input.amount)*100) : undefined,
+        counted: input.counted!==undefined ? Math.round(Number(input.counted)*100) : undefined});
+      panels.refreshCash(document.querySelector('#cash-panel')).catch(()=>{});
+      notice(kind==='cash-open'?'Caixa aberto.':kind==='cash-close'?'Caixa fechado.':'Movimentação registrada.');
+    }
+    if (flux && kind==='ingredient') {
+      await api(staffPath('ingredient'),{id:input.id?Number(input.id):undefined,name:input.name,measure:input.measure,
+        cost:Math.round(Number(input.cost)*100),minStock:Number(input.minStock)||0});
+      panels.refreshInventory(document.querySelector('#inventory-panel'),data).catch(()=>{});
+      notice('Ingrediente salvo.');
+    }
+    if (flux && kind==='ingredient-remove') {
+      await api(staffPath('ingredient'),{remove:true,id:Number(input.id)});
+      modal.close();
+      panels.refreshInventory(document.querySelector('#inventory-panel'),data).catch(()=>{});
+      notice('Ingrediente removido.');
+    }
+    if (flux && kind==='stock-adjust') {
+      await api(staffPath('stock'),{ingredient:Number(input.ingredient),delta:Number(input.delta),reason:input.reason});
+      modal.close();
+      panels.refreshInventory(document.querySelector('#inventory-panel'),data).catch(()=>{});
+      notice('Estoque ajustado.');
+    }
+    if (flux && kind==='recipe') {
+      let lines = [];
+      try { lines = JSON.parse(input.lines || '[]'); } catch {}
+      await api(staffPath('recipe'),{product:Number(input.product),lines});
+      panels.refreshInventory(document.querySelector('#inventory-panel'),data).catch(()=>{});
+      notice('Ficha técnica salva.');
+    }
+    if (flux && kind==='analytics') {
+      panels.setAnalytics(input);
+      panels.refreshAnalytics(document.querySelector('#analytics-panel')).catch(()=>{});
+    }
   } catch(error) { errorText.textContent = error.message; }
   finally { submit.disabled = false; }
 });
@@ -726,7 +896,7 @@ async function start() {
   if (staff) document.body.classList.add('admin-page');
   if (staff) {
     try { await refreshStaff(); } catch(error) { if ([401,403].includes(error.status)) await login(); else throw error; }
-    setInterval(()=>{ if (slug && (porto || soundEnabled || orderTabs.includes(state.tab)) && document.querySelector('#staff-content')) refreshStaff(true).catch(()=>{}); },2200);
+    setInterval(()=>{ if (slug && (porto || soundEnabled || pollTabs.includes(state.tab)) && document.querySelector('#staff-content')) refreshStaff(true).catch(()=>{}); },2200);
   } else if (slug || tableToken || state.unit) {
     await loadMenu();
     if (!subpage && !tableToken) { location.replace(unitPath(data.unit,data.unit.salon?'cardapio':'delivery')); return; }
