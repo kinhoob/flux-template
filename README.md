@@ -69,4 +69,4 @@ Para redes com muitas unidades, o servidor também roda em Postgres: instale o d
 
 ### Vercel com Turso
 
-Importe este repositório na Vercel e conecte um banco Turso exclusivo do cliente. A integração fornece `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN` (o servidor também aceita `FLUX_DATABASE_URL` e `FLUX_AUTH_TOKEN` para configuração manual). Configure `FLUX_UNIT_PASSWORDS` como variável sensível e `FLUX_PUBLIC_URL` com a origem de produção. Um banco novo recebe o cardápio inicial e as mesas automaticamente. Use um banco separado para prévias.
+Importe este repositório na Vercel e conecte um banco Turso exclusivo do cliente. A integração fornece `TURSO_DATABASE_URL` e o token de acesso (`TURSO_DATABASE_AUTH_TOKEN` ou `TURSO_AUTH_TOKEN`, conforme a versão da integração; o servidor aceita ambos, além de `FLUX_DATABASE_URL` e `FLUX_AUTH_TOKEN` para configuração manual). Configure `FLUX_UNIT_PASSWORDS` como variável sensível e `FLUX_PUBLIC_URL` com a origem de produção. Um banco novo recebe o cardápio inicial e as mesas automaticamente. Use um banco separado para prévias.
