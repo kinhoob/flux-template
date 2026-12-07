@@ -270,9 +270,20 @@ function cart() {
     (delivery && brand.deliveryMinimum && total-fee<brand.deliveryMinimum?'<p class="subtle">Adicione '+brl(brand.deliveryMinimum-total+fee)+' em produtos para atingir o pedido mínimo.</p>':'')+
     '<div class="row bar"><strong>Total</strong><strong class="price">'+brl(total)+'</strong></div><button class="button">Enviar pedido</button><p class="error" role="alert"></p></form>'});
 }
+function ratingBlock(order) {
+  if (order.status!=='delivered') return '';
+  if (order.rating) return '<div class="rating-box"><p class="subtle">Sua avaliação</p><p class="stars" aria-label="'+order.rating+' de 5 estrelas">'+'★'.repeat(order.rating)+'☆'.repeat(5-order.rating)+'</p>'+(order.ratingComment?'<p>'+escape(order.ratingComment)+'</p>':'')+'</div>';
+  if (!order.canRate) return '';
+  const picked = tracking.rating||0;
+  return '<div class="rating-box"><p class="subtle">Como foi o seu pedido?</p><div class="stars-picker" role="group" aria-label="Nota de 1 a 5 estrelas">'+
+    [1,2,3,4,5].map(n=>'<button type="button" class="star'+(n<=picked?' on':'')+'" data-action="rate-pick" data-stars="'+n+'" aria-pressed="'+(n<=picked)+'" aria-label="'+n+' estrela'+(n>1?'s':'')+'">★</button>').join('')+'</div>'+
+    '<label>Comentário (opcional)<textarea id="rating-comment" maxlength="300" rows="2">'+escape(tracking.ratingComment||'')+'</textarea></label>'+
+    '<button type="button" class="button mini" data-action="rate-send">Enviar avaliação</button><p class="error" role="alert"></p></div>';
+}
 function renderTracking(order, message='') {
   const box = document.querySelector('#order-tracker');
   box.hidden = false;
+  if (order) tracking.latest = order;
   const focusPicker = document.activeElement?.id==='tracking-select';
   const focusDetails = document.activeElement?.matches('#order-tracker summary');
   const showDetails = box.querySelector('details')?.open;
@@ -300,6 +311,7 @@ function renderTracking(order, message='') {
     (order.pix?'<div class="pix-box"><img class="pix-qr" src="'+order.pix.qr+'" alt="QR Code Pix de '+attr(brl(order.total))+'">'+
       '<p class="subtle">Pague '+brl(order.total)+' com Pix apontando a câmera do banco, ou copie o código:</p>'+
       '<label class="pix-copy">Pix copia e cola<input readonly onclick="this.select()" value="'+attr(order.pix.payload)+'"></label></div>':'')+
+    ratingBlock(order)+
     '</article>';
   if (focusPicker) box.querySelector('#tracking-select')?.focus();
   if (focusDetails) box.querySelector('summary')?.focus();
@@ -446,9 +458,11 @@ function couponForm() {
     field('Valor','value',edit ? (edit.kind==='fixed' ? edit.value/100 : edit.value) : '','required type="number" min="1" step="0.01"')+
     field('Pedido mínimo em produtos (R$)','minTotal',edit ? edit.min_total/100 : '0','type="number" min="0" step="0.01"')+
     field('Validade (opcional)','until',edit?.until||'','type="date"')+
+    '<label>Público<select name="audience">'+opt('all','Todos os clientes',edit?.audience)+opt('birthday','Aniversariantes do mês',edit?.audience)+opt('lapsed','Sumidos (30+ dias)',edit?.audience)+opt('vip','Níveis prata e ouro',edit?.audience)+'</select></label>'+
     '<button class="button">'+(edit?'Salvar cupom':'Criar cupom')+'</button><p class="error" role="alert"></p></form>'+
     (coupons.length?'<section class="panel"><h3>Cupons</h3>'+coupons.map(c=>'<div class="line"><span><strong>'+escape(c.code)+'</strong> · '+
       (c.kind==='percent'?c.value+'%':brl(c.value))+(c.min_total?' · mínimo '+brl(c.min_total):'')+(c.until?' · até '+c.until.split('-').reverse().join('/'):'')+
+      ({birthday:' · aniversariantes',lapsed:' · sumidos',vip:' · prata/ouro'}[c.audience]||'')+
       '</span><div class="row"><span class="pill">'+(c.active?'Ativo':'Inativo')+'</span>'+
       button(c.active?'Desativar':'Ativar','coupon-toggle','data-id="'+c.id+'"','outline mini')+
       button('Editar','coupon-edit','data-id="'+c.id+'"','outline mini')+
@@ -682,6 +696,28 @@ document.addEventListener('click',async event=>{
     if (target.id==='top-order' || action==='open-cart') {
       cart();
     }
+    if (action==='rate-pick') {
+      tracking.rating = Number(target.dataset.stars);
+      tracking.ratingComment = document.querySelector('#rating-comment')?.value || '';
+      renderTracking(tracking.latest);
+    }
+    if (action==='rate-send') {
+      const err = target.closest('.rating-box')?.querySelector('.error');
+      const stars = tracking.rating||0;
+      if (!stars) { if (err) err.textContent = 'Escolha de 1 a 5 estrelas.'; return; }
+      const comment = document.querySelector('#rating-comment')?.value || '';
+      const entry = tracking.latest;
+      const resp = await fetch('/api/order-rating',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tracking.selected.token},body:JSON.stringify({rating:stars,comment})});
+      if (!resp.ok) {
+        const d = await resp.json().catch(()=>null);
+        if (err) err.textContent = d?.error || 'Não foi possível enviar. Tente de novo.';
+        return;
+      }
+      entry.rating = stars; entry.ratingComment = comment; entry.canRate = false;
+      tracking.rating = 0; tracking.ratingComment = '';
+      renderTracking(entry);
+      notice('Obrigado pela avaliação!');
+    }
     if (action==='close') modal.close();
     if (action==='product-photo') {
       const item = data.products.find(product=>product.id===Number(id));
@@ -906,6 +942,7 @@ document.addEventListener('click',async event=>{
       show({title:'Editar cliente',content:'<form data-form="customer"><input type="hidden" name="id" value="'+c.id+'">'+
         field('Nome','name',c.name,'required maxlength="80"')+
         field('Aniversário (MM-DD)','birthday',c.birthday,'maxlength="5" placeholder="04-12" pattern="(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"')+
+        '<label>Notas internas<textarea name="notes" maxlength="500" rows="2" placeholder="Prefere sem cebola, sempre pede aos sábados…">'+escape(c.notes||'')+'</textarea></label>'+
         '<button class="button">Salvar cliente</button><p class="error" role="alert"></p></form>'});
     }
     if (flux && ['reservation-seated','reservation-cancelled','reservation-noshow','reservation-confirmed'].includes(action)) {
@@ -1135,19 +1172,24 @@ document.addEventListener('submit',async event=>{
     if (flux && kind==='coupon') {
       await api(staffPath('coupon'),{id:input.id?Number(input.id):undefined,code:input.code,kind:input.kind,
         value:input.kind==='fixed'?Math.round(Number(input.value)*100):Number(input.value),
-        minTotal:Math.round(Number(input.minTotal||0)*100),until:input.until||''});
+        minTotal:Math.round(Number(input.minTotal||0)*100),until:input.until||'',audience:input.audience||'all'});
       state.editCoupon=0; await refreshStaff(); notice('Cupom salvo.');
     }
     if (flux && kind==='customer') {
-      await api(staffPath('customer'),{id:Number(input.id),name:input.name,birthday:input.birthday});
+      await api(staffPath('customer'),{id:Number(input.id),name:input.name,birthday:input.birthday,notes:input.notes||''});
       modal.close();
       panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
       notice('Cliente salvo.');
     }
     if (flux && kind==='loyalty') {
-      await api(staffPath('panel'),{loyalty:Number(input.loyalty)});
+      await api(staffPath('panel'),{loyalty:Number(input.loyalty),tierSilver:Math.round(Number(input.tierSilver||0)*100),tierGold:Math.round(Number(input.tierGold||0)*100)});
       panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
-      notice('Cashback atualizado.');
+      notice('Fidelidade atualizada.');
+    }
+    if (flux && kind==='crm-message') {
+      await api(staffPath('panel'),{crmMessage:input.crmMessage||''});
+      panels.refreshCustomers(document.querySelector('#customers-panel')).catch(()=>{});
+      notice('Mensagem de WhatsApp atualizada.');
     }
     if (flux && kind==='bill') {
       await api(staffPath('bill'),{id:input.id?Number(input.id):undefined,kind:input.kind,description:input.description,
