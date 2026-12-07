@@ -408,25 +408,37 @@ function updateOrderFilters() {
   const counts = orderCounts();
   document.querySelectorAll('[data-count]').forEach(el=>{el.textContent=counts[el.dataset.count];});
 }
+function orderCard(o) {
+  const next = flux && o.channel==='delivery' && o.status==='ready' ? 'dispatch' :
+    o.status==='dispatch' ? 'delivered' : nextStatus(o.status);
+  const action = {preparing:'Iniciar preparo',ready:'Marcar como pronto',dispatch:'Despachar entrega',delivered:'Marcar como entregue'}[next];
+  const where = o.table_label ? 'Mesa '+escape(o.table_label) : escape(o.customer);
+  return '<article class="panel admin-order" data-oid="'+o.id+'"><div class="row bar"><div><span class="order-number">#'+o.id+
+    ' · <time datetime="'+attr(o.created.replace(' ','T')+'Z')+'">'+dateLabel(o.created)+'</time></span><h3>'+where+'</h3></div>'+
+    '<span class="pill '+o.status+'">'+statuses[o.status]+'</span></div>'+
+    '<div class="admin-order-items">'+lines(o.items)+'</div>'+
+    '<details class="admin-order-details"><summary>Detalhes</summary>'+
+    '<p class="subtle">'+channels[o.channel]+' · '+escape(o.customer)+'</p>'+
+    '<p>Telefone '+(o.phone?'<a class="order-phone" href="tel:'+attr(o.phone.replace(/[^+\d]/g,''))+'">'+escape(o.phone)+'</a>':'indisponível')+'</p>'+
+    (o.address?'<p>Endereço '+escape(o.address)+'</p>':'')+(o.notes?'<p>Observações: '+escape(o.notes)+'</p>':'')+
+    (flux && o.payment_preference?'<p>Pagamento na entrega · '+escape(paymentNames[o.payment_preference])+'</p>':'')+
+    (flux?operations.orderActions(o,data):'')+'</details>'+
+    '<div class="row bar"><strong class="price">'+brl(o.total)+'</strong>'+
+    (next?button(action,'status','data-id="'+o.id+'" data-status="'+next+'"','mini'):'')+'</div></article>';
+}
 function orders() {
   const queue = orderScope().filter(order=>!state.orderFilter || order.status===state.orderFilter)
-    .sort((a,b) => Number(terminal(a.status))-Number(terminal(b.status)) ||
-      Number(b.status==='received')-Number(a.status==='received'));
-  return '<div class="order-list">'+(queue.length?queue.map(o=>{
-    const next = flux && o.channel==='delivery' && o.status==='ready' ? 'dispatch' :
-      o.status==='dispatch' ? 'delivered' : nextStatus(o.status);
-    const action = {preparing:'Iniciar preparo',ready:'Marcar como pronto',dispatch:'Despachar entrega',delivered:'Marcar como entregue'}[next];
-    return '<article class="panel admin-order"><div class="row bar"><div><span class="order-number">Pedido #'+o.id+'</span><h3>'+escape(o.customer)+'</h3></div><span class="pill '+o.status+'">'+statuses[o.status]+'</span></div>'+
-      '<p class="subtle">'+channels[o.channel]+(o.table_label?' · Mesa '+escape(o.table_label):'')+
-      ' · <time datetime="'+attr(o.created.replace(' ','T')+'Z')+'">'+dateLabel(o.created)+'</time></p>'+
-      '<p>Telefone '+(o.phone?'<a class="order-phone" href="tel:'+attr(o.phone.replace(/[^+\d]/g,''))+'">'+escape(o.phone)+'</a>':'indisponível')+'</p>'+
-      (o.address?'<p>Endereço '+escape(o.address)+'</p>':'')+(o.notes?'<p>Observações: '+escape(o.notes)+'</p>':'')+
-      (flux && o.payment_preference?'<p>Pagamento na entrega · '+escape(paymentNames[o.payment_preference])+'</p>':'')+
-      '<div class="admin-order-items">'+lines(o.items)+'</div><div class="row bar"><strong class="price">'+brl(o.total)+'</strong>'+
-      (next?button(action,'status','data-id="'+o.id+'" data-status="'+next+'"','mini'):'')+'</div>'+
-      (flux?operations.orderActions(o,data):'')+'</article>';
-  }).join(''):'<div class="admin-empty"><strong>Nenhum pedido '+(state.orderFilter?'nesta etapa':'para esta seleção')+'</strong>'+
-    (state.orderFilter?'':'<p>Os pedidos entram aqui assim que são enviados.</p>')+'</div>')+'</div>';
+    .sort((a,b) => a.created<b.created?-1:1);
+  const showDispatch = flux && state.tab==='Delivery';
+  const columns = state.orderFilter ? [state.orderFilter] :
+    Object.keys(statuses).filter(s=>s!=='cancelled' && (s!=='dispatch' || showDispatch));
+  const empty = !queue.length ? '<div class="admin-empty"><strong>Nenhum pedido '+(state.orderFilter?'nesta etapa':'no momento')+'</strong>'+
+    (state.orderFilter?'':'<p>Os pedidos entram aqui assim que são enviados.</p>')+'</div>' : '';
+  return empty+'<div class="order-board">'+columns.map(status=>{
+    const items = queue.filter(o=>o.status===status);
+    return '<section class="order-col'+(items.length?'':' empty')+'"><h3>'+statuses[status]+'<span class="kds-count">'+items.length+'</span></h3>'+
+      (items.length?items.map(orderCard).join(''):'<p class="kds-empty">Nenhum pedido</p>')+'</section>';
+  }).join('')+'</div>';
 }
 function unitForm(u = {}) {
   return '<form class="panel" data-form="unit"><input type="hidden" name="id" value="'+(u.id||'')+'">'+
@@ -636,7 +648,11 @@ async function refreshStaff(soft=false) {
   if (soft) {
     const board = document.querySelector('#staff-orders');
     if (board) updateOrderFilters();
-    if (board && data.unit && !board.contains(document.activeElement) && !modal.open) board.innerHTML = orders();
+    if (board && data.unit && !board.contains(document.activeElement) && !modal.open) {
+      const openIds = [...board.querySelectorAll('details[open]')].map(d=>d.closest('[data-oid]')?.dataset.oid).filter(Boolean);
+      board.innerHTML = orders();
+      openIds.forEach(id=>{ const d = board.querySelector('[data-oid="'+id+'"] details'); if (d) d.open = true; });
+    }
     const kdsBoard = document.querySelector('#staff-kds');
     if (kdsBoard && !modal.open && !kdsBoard.contains(document.activeElement))
       kdsBoard.outerHTML = panels.kdsBoard(data,panels.kdsFilter(data));
@@ -650,11 +666,17 @@ async function refreshStaff(soft=false) {
   const tabFeature = {KDS:'kds',Mesas:'mesas',Caixa:'caixa',Faturamento:'caixa',Estoque:'estoque','Análise':'analise','Promoções':'promocoes',
     Compras:'compras',Entregas:'motoboys',Clientes:'crm',Reservas:'reservas',Equipe:'equipe',Financeiro:'financeiro',Atendimento:'atendimento'};
   const operatorTabs = new Set(['Pedidos','Delivery','Balcão','PDV','KDS','Mesas']);
-  let groups = data.unit ? [
-    ['Atendimento',['Pedidos',...(flux || data.unit.delivery?['Delivery']:[]),...(flux?['Balcão','PDV','KDS']:[]),...(data.unit.salon?(flux?['Mesas','Reservas']:['Garçom','Mesas']):[])]],
+  let groups = data.unit ? (flux ? [
+    ['Salão',['Pedidos','Balcão','PDV',...(data.unit.salon?['Mesas','Reservas']:[])]],
+    ['Delivery',['Delivery','Entregas']],
+    ['Produção',['KDS']],
+    ['Caixa e gestão',['Caixa','Faturamento','Financeiro','Análise']],
+    ['Loja',['Cardápio','Promoções','Estoque','Compras','Clientes','Atendimento','Equipe','Configurações']]
+  ] : [
+    ['Atendimento',['Pedidos',...(data.unit.delivery?['Delivery']:[]),...(data.unit.salon?['Garçom','Mesas']:[])]],
     ['Loja',['Cardápio','Promoções']],
-    ['Gestão',[...(flux?['Caixa','Estoque','Compras','Análise']:[]),'Financeiro','Entregas','Clientes','Atendimento','Equipe','Faturamento','Configurações']]
-  ] : [['Rede',['Unidades',...(feats.has('matriz')?['Matriz']:[]),...(feats.has('catalogo')?['Catálogo']:[])]]];
+    ['Gestão',['Financeiro','Entregas','Clientes','Atendimento','Equipe','Faturamento','Configurações']]
+  ]) : [['Rede',['Unidades',...(feats.has('matriz')?['Matriz']:[]),...(feats.has('catalogo')?['Catálogo']:[])]]];
   groups = groups.map(([label,items])=>[label,items.filter(tab=>{
     if (data.role==='operador' && !operatorTabs.has(tab)) return false;
     const need = tabFeature[tab];
@@ -668,6 +690,8 @@ async function refreshStaff(soft=false) {
   main.innerHTML = staffHero(data.unit?'Painel da unidade':'Administração',data.unit?.name || 'Painéis das unidades',actions)+
     '<div class="section admin-content'+(groups.length?' admin-layout':'')+'">'+staffNavigation(groups)+
     '<section id="staff-content" class="admin-workspace">'+staffPage()+'</section></div>';
+  const activeChip = main.querySelector('.admin-nav [aria-pressed="true"]');
+  if (activeChip && matchMedia('(max-width:740px)').matches) activeChip.scrollIntoView({block:'nearest',inline:'center'});
 }
 async function login() {
   const [{units},{demoAccess}] = await Promise.all([api('units'),api('session-info')]);
