@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -292,12 +292,25 @@ CREATE TABLE IF NOT EXISTS waiters (
   name TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, commission INTEGER NOT NULL DEFAULT 0,
   UNIQUE(unit,name)
 );
+CREATE TABLE IF NOT EXISTS wa_conversations (
+  id INTEGER PRIMARY KEY, unit INTEGER NOT NULL REFERENCES units(id),
+  phone TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', customer_id INTEGER,
+  mode TEXT NOT NULL DEFAULT 'ai', human_until BIGINT NOT NULL DEFAULT 0,
+  last_in TEXT NOT NULL DEFAULT '', last_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE(unit,phone)
+);
+CREATE TABLE IF NOT EXISTS wa_messages (
+  id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, conversation INTEGER NOT NULL REFERENCES wa_conversations(id),
+  direction TEXT NOT NULL, body TEXT NOT NULL, actor TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 `);
 for (const [table,column,definition] of [['orders','driver','INTEGER'],['orders','driver_fee','INTEGER NOT NULL DEFAULT 0'],
   ['orders','customer_id','INTEGER'],['orders','coupon',"TEXT NOT NULL DEFAULT ''"],['orders','discount','INTEGER NOT NULL DEFAULT 0'],
   ['orders','redeemed','INTEGER NOT NULL DEFAULT 0'],['orders','waiter','INTEGER'],
   ['orders','rating','INTEGER'],['orders','rating_comment',"TEXT NOT NULL DEFAULT ''"],
-  ['customers','notes',"TEXT NOT NULL DEFAULT ''"],['coupons','audience',"TEXT NOT NULL DEFAULT 'all'"]])
+  ['customers','notes',"TEXT NOT NULL DEFAULT ''"],['coupons','audience',"TEXT NOT NULL DEFAULT 'all'"],
+  ['units','wa_phone_id',"TEXT NOT NULL DEFAULT ''"],['orders','origin',"TEXT NOT NULL DEFAULT ''"]])
   if (!(await sql("SELECT name FROM pragma_table_info('"+table+"') WHERE name='"+column+"'").get()))
     await exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition);
 if (!(await sql("SELECT name FROM pragma_table_info('units') WHERE name='pix'").get()))
@@ -329,7 +342,7 @@ if ([...credentials.values()].some(v=>!['operador','gerente'].includes(v.papel))
 const managerPassword = config('MANAGER_PASSWORD') || null;
 if (managerPassword!==null && (managerPassword.length<12 || managerPassword.length>256 || managerPassword.trim()!==managerPassword || passwords.includes(managerPassword)))
   throw Error('Defina FLUX_MANAGER_PASSWORD distinta das senhas das unidades, de 12 a 256 caracteres.');
-const allFeatures = ['kds','mesas','caixa','financeiro','estoque','analise','promocoes','matriz','catalogo','compras','motoboys','crm','reservas','equipe'];
+const allFeatures = ['kds','mesas','caixa','financeiro','estoque','analise','promocoes','matriz','catalogo','compras','motoboys','crm','reservas','equipe','atendimento'];
 const configuredFeatures = (config('FEATURES') || '').split(',').map(f=>f.trim()).filter(Boolean);
 const unknownFeature = configuredFeatures.find(f=>!allFeatures.includes(f));
 if (unknownFeature) throw Error('Função desconhecida em FLUX_FEATURES: '+unknownFeature+'. Opções: '+allFeatures.join(', '));
@@ -348,7 +361,9 @@ const featureRoutes = {
   'GET /api/staff/customers':'crm','POST /api/staff/customer':'crm','GET /api/staff/ratings':'crm',
   'POST /api/staff/coupon':'promocoes',
   'GET /api/staff/reservations':'reservas','POST /api/staff/reservation':'reservas',
-  'GET /api/staff/waiters':'equipe','POST /api/staff/waiter':'equipe','GET /api/staff/commissions':'equipe'
+  'GET /api/staff/waiters':'equipe','POST /api/staff/waiter':'equipe','GET /api/staff/commissions':'equipe',
+  'GET /api/staff/conversations':'atendimento','GET /api/staff/conversation':'atendimento',
+  'POST /api/staff/conversation-reply':'atendimento','POST /api/staff/conversation-mode':'atendimento'
 };
 const operatorAllowed = new Set(['GET /api/staff','POST /api/staff/status','POST /api/staff/payment','POST /api/staff/order','POST /api/staff/move-table']);
 const orderStreams = new Map();
@@ -621,6 +636,197 @@ const matches = (input,value) => {
   const expected = Buffer.from(value);
   return input.length === expected.length && timingSafeEqual(input,expected);
 };
+// Atendente de WhatsApp (Meta Cloud API)
+const sleep = ms => new Promise(r => setTimeout(r,ms));
+const waTimers = new Map();
+const waBusy = new Set();
+const graphBase = () => config('WA_GRAPH_URL') || 'https://graph.facebook.com/v21.0';
+const waGroupMs = () => { const v = config('WA_GROUP_MS'); return v ? Math.max(200, Number(v)||8000) : 8000; };
+const waGapMs = () => { const v = config('WA_SEND_GAP_MS'); return v ? Math.max(0, Number(v)||0) : 1200; };
+async function waSettings() {
+  const rows = await sql("SELECT name,value FROM settings WHERE name LIKE 'wa.%' OR name LIKE 'ai.%'").all();
+  const m = Object.fromEntries(rows.map(r=>[r.name,r.value]));
+  return {
+    token: String(m['wa.token']||''), verifyToken: String(m['wa.verifyToken']||''), appSecret: String(m['wa.appSecret']||''),
+    pauseHours: Math.min(72,Math.max(1,Number(m['wa.pauseHours'])||12)),
+    personality: String(m['wa.personality']||''), rules: String(m['wa.rules']||''),
+    aiBase: String(m['ai.baseUrl']||''), aiKey: String(m['ai.key']||''), aiModel: String(m['ai.model']||'')
+  };
+}
+async function rawBody(req, limit=1000000) {
+  const chunks=[]; let size=0;
+  for await (const chunk of req) { size+=chunk.length; check(size<=limit,'Conteúdo muito grande.',413); chunks.push(chunk); }
+  return Buffer.concat(chunks);
+}
+async function waSend(unit, to, text, s) {
+  if (!unit.wa_phone_id || !s.token) { console.log('whatsapp: credenciais ausentes; mensagem só registrada.'); return false; }
+  const resp = await fetch(graphBase()+'/'+unit.wa_phone_id+'/messages',{method:'POST',
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},
+    body:JSON.stringify({messaging_product:'whatsapp',to,type:'text',text:{body:text}})});
+  if (!resp.ok) { console.log('whatsapp: envio falhou ('+resp.status+').'); return false; }
+  return true;
+}
+async function waStoreOutbound(unit, conv, text, s, actor) {
+  const body = String(text).slice(0,2000);
+  await sql('INSERT INTO wa_messages (ref,conversation,direction,body,actor) VALUES (?,?,?,?,?)')
+    .run('out-'+token(), conv.id, 'out', body, actor);
+  await sql('UPDATE wa_conversations SET last_at=CURRENT_TIMESTAMP WHERE id=?').run(conv.id);
+  await waSend(unit, conv.phone, body, s);
+}
+const waMoney = cents => 'R$ '+(cents/100).toFixed(2).replace('.',',');
+async function waMenuContext(unit) {
+  const items = (await listings(unit.id)).filter(i=>i.delivery).slice(0,80);
+  const byCat = new Map();
+  for (const i of items) { if (!byCat.has(i.category)) byCat.set(i.category,[]); byCat.get(i.category).push('#'+i.id+' '+i.name+' '+waMoney(i.price)); }
+  return [...byCat].map(([c,lines])=>c+': '+lines.join(' | ')).join('\n') || '(cardápio vazio)';
+}
+async function waCustomerContext(unit, conv) {
+  const cust = conv.customer_id ? await sql('SELECT * FROM customers WHERE id=?').get(conv.customer_id)
+    : await sql('SELECT * FROM customers WHERE unit=? AND phone=?').get(unit.id, conv.phone);
+  if (!cust) return 'Cliente novo, sem cadastro ainda.';
+  const p = await panelSettings();
+  const spent = (await sql("SELECT COALESCE(SUM(total),0) AS s FROM orders WHERE customer_id=? AND status='delivered'").get(cust.id)).s;
+  let ctx = 'Cliente '+cust.name+', nível '+tierFor(spent,p.tierSilver,p.tierGold).level+', cashback disponível '+waMoney(cust.points)+'.';
+  if (cust.birthday) ctx += ' Aniversário '+cust.birthday+'.';
+  const open = await sql("SELECT id,status,total FROM orders WHERE customer_id=? AND status NOT IN ('delivered','cancelled') ORDER BY id DESC LIMIT 1").get(cust.id);
+  if (open) ctx += ' Pedido em andamento: #'+open.id+' ('+open.status+', '+waMoney(open.total)+').';
+  return ctx;
+}
+const waStatusLabel = {received:'recebido',confirmed:'confirmado',preparing:'em preparo',ready:'pronto',delivering:'saiu pra entrega',delivered:'entregue',cancelled:'cancelado'};
+async function waAskAI(unit, conv, s) {
+  const history = await sql('SELECT direction,body FROM wa_messages WHERE conversation=? ORDER BY id DESC LIMIT 20').all(conv.id);
+  history.reverse();
+  const hoje = new Date();
+  const system = [
+    s.personality || 'Você é o atendente de WhatsApp de '+unit.name+'. Fale como gente de verdade: mensagens curtas, naturais, no máximo 1 emoji por mensagem, sem listas, sem markdown, sem negrito.',
+    'Unidade: '+unit.name+(unit.hours?'\nHorário: '+unit.hours:'')+(unit.address?'\nEndereço: '+unit.address:'')+(unit.delivery?'\nTaxa de entrega: '+waMoney(unit.fee):''),
+    'Hoje é '+hoje.toLocaleDateString('pt-BR')+', agora são '+hoje.toLocaleTimeString('pt-BR').slice(0,5)+'.',
+    'Cardápio (use somente estes itens, ids e preços):\n'+await waMenuContext(unit),
+    await waCustomerContext(unit, conv),
+    s.rules ? 'Regras da casa:\n'+s.rules : '',
+    'Responda SEMPRE em JSON válido, sem nenhum texto fora do JSON: {"messages":["..."],"actions":[...]}.',
+    'messages: 1 a 4 mensagens curtas (até 2 frases cada), como uma pessoa digita no WhatsApp.',
+    'actions: lista (pode ser vazia) com zero ou mais de:',
+    '{"type":"create_order","channel":"delivery|counter","items":[{"id":NUMERO_DO_ITEM,"quantity":N}],"customer":"nome","address":"endereço completo (obrigatório se delivery)","payment":"pix|dinheiro|debito|credito","coupon":"CODIGO opcional","redeem":valor_em_centavos_opcional,"notes":"observações"} — use SOMENTE quando o cliente confirmou itens, endereço (se delivery) e pagamento.',
+    '{"type":"check_status"} — quando o cliente perguntar do pedido.',
+    '{"type":"book_reservation","day":"AAAA-MM-DD","time":"HH:MM","party":N,"customer":"nome"} — use SOMENTE quando dia, horário e quantidade estiverem confirmados.',
+    '{"type":"handoff"} — quando o cliente pedir uma pessoa, reclamar, ou você não souber resolver.',
+    'Se faltar dado para um pedido (item, quantidade, endereço, pagamento), NÃO crie a ação: pergunte nas messages.',
+    'Nunca invente preço, desconto ou disponibilidade; o sistema confirma o total depois de criar o pedido.'
+  ].filter(Boolean).join('\n\n');
+  const resp = await fetch(s.aiBase.replace(/\/+$/,'')+'/chat/completions',{method:'POST',
+    headers:{'Content-Type':'application/json',...(s.aiKey?{Authorization:'Bearer '+s.aiKey}:{})},
+    body:JSON.stringify({model:s.aiModel,temperature:0.8,
+      messages:[{role:'system',content:system},...history.map(m=>({role:m.direction==='in'?'user':'assistant',content:m.body}))]})});
+  if (!resp.ok) throw new Error('IA respondeu '+resp.status);
+  const content = (await resp.json())?.choices?.[0]?.message?.content || '';
+  let messages=[],actions=[];
+  try {
+    const parsed = JSON.parse(content.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g,'').trim());
+    messages = Array.isArray(parsed.messages)?parsed.messages:[];
+    actions = Array.isArray(parsed.actions)?parsed.actions:[];
+  } catch { if (content.trim()) messages=[content.trim()]; }
+  return {messages,actions};
+}
+async function waAction(unit, conv, a, s) {
+  if (!a || typeof a!=='object') return null;
+  try {
+    if (a.type==='create_order') {
+      const items = Array.isArray(a.items)?a.items.slice(0,20).map(i=>({id:integer(i.id,1,1e9),quantity:integer(i.quantity,1,30)})):[];
+      const order = await createOrder({
+        channel: a.channel==='delivery'?'delivery':'counter', unit: unit.id,
+        customer: clean(a.customer,80) || conv.name || 'Cliente WhatsApp', address: clean(a.address,300),
+        phone: conv.phone, items, paymentPreference: clean(a.payment,20) || undefined,
+        coupon: clean(a.coupon,40) || undefined, redeem: a.redeem!==undefined ? integer(a.redeem,0,100000000) : 0, notes: clean(a.notes,500)
+      }, unit.id);
+      await sql("UPDATE orders SET origin='whatsapp' WHERE id=?").run(order.id);
+      const cust = await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id, conv.phone);
+      if (cust) await sql('UPDATE wa_conversations SET customer_id=? WHERE id=?').run(cust.id, conv.id);
+      let note = 'Pedido #'+order.id+' anotado: '+waMoney(order.total)+(order.channel==='delivery'?' (com entrega)':' (retirada)')+'.';
+      if (order.discount) note += ' Desconto aplicado: -'+waMoney(order.discount)+'.';
+      const out = [note];
+      if (order.pix?.payload) out.push('Pix copia e cola pra pagar agora: '+order.pix.payload);
+      return out;
+    }
+    if (a.type==='check_status') {
+      const open = await sql('SELECT * FROM orders WHERE unit=? AND phone=? ORDER BY id DESC LIMIT 1').get(unit.id, conv.phone);
+      if (!open) return ['Não achei nenhum pedido seu por aqui.'];
+      return ['Seu pedido #'+open.id+' ('+waMoney(open.total)+') está '+(waStatusLabel[open.status]||open.status)+'.'];
+    }
+    if (a.type==='book_reservation') {
+      const day = String(a.day||''), time = String(a.time||'');
+      if (!(/^\d{4}-\d{2}-\d{2}$/.test(day) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time))) throw new Error('Data ou horário inválido.');
+      const starts = day+'T'+time;
+      if (starts < new Date(Date.now()-3*3600000).toISOString().slice(0,16)) throw new Error('Data no passado.');
+      const party = integer(a.party,1,40);
+      const customer = clean(a.customer,80) || conv.name || 'Cliente WhatsApp';
+      await sql("INSERT INTO reservations (unit,customer,phone,party,starts,notes) VALUES (?,?,?,?,?,'Reserva feita pelo WhatsApp')")
+        .run(unit.id,customer,conv.phone,party,starts);
+      return ['Reservei pra '+party+(party===1?' pessoa':' pessoas')+' no dia '+day.split('-').reverse().join('/')+' às '+time+', no nome '+customer+'. Qualquer imprevisto, é só avisar por aqui.'];
+    }
+    if (a.type==='handoff') {
+      await sql("UPDATE wa_conversations SET mode='human', human_until=? WHERE id=?").run(Date.now()+s.pauseHours*3600000, conv.id);
+      return [];
+    }
+    return null;
+  } catch (e) { return ['Tentei registrar isso aqui mas não consegui: '+e.message+' Me confirma os dados?']; }
+}
+async function processConversation(id) {
+  if (waBusy.has(id)) { return; }
+  waBusy.add(id);
+  const seenIn = (await sql("SELECT COALESCE(MAX(id),0) AS m FROM wa_messages WHERE conversation=? AND direction='in'").get(id)).m;
+  try {
+    const conv = await sql('SELECT * FROM wa_conversations WHERE id=?').get(id);
+    if (!conv) { return; }
+    if (conv.mode==='human' && conv.human_until > Date.now()) { return; }
+    if (conv.mode==='human') await sql("UPDATE wa_conversations SET mode='ai' WHERE id=?").run(id);
+    const unit = await sql('SELECT * FROM units WHERE id=?').get(conv.unit);
+    const s = await waSettings();
+    if (!s.aiBase || !s.aiModel) { return; }
+    const {messages,actions} = await waAskAI(unit, conv, s);
+    const notes = [];
+    for (const a of actions.slice(0,3)) {
+      const note = await waAction(unit, conv, a, s);
+      if (Array.isArray(note)) notes.push(...note.filter(Boolean));
+    }
+    const lines = [...messages.map(m=>String(m).slice(0,1000)).filter(Boolean).slice(0,5), ...notes.map(n=>String(n).slice(0,1000)).slice(0,5)];
+    for (const line of lines) { await waStoreOutbound(unit, conv, line, s, 'ai'); await sleep(waGapMs()); }
+  } catch (e) { console.log('whatsapp: falha ao responder a conversa '+id+': '+e.message); }
+  finally {
+    waBusy.delete(id);
+    const pending = (await sql("SELECT COALESCE(MAX(id),0) AS m FROM wa_messages WHERE conversation=? AND direction='in'").get(id)).m;
+    if (pending > seenIn) { clearTimeout(waTimers.get(id)); waTimers.set(id, setTimeout(()=>{ waTimers.delete(id); processConversation(id); }, waGroupMs())); }
+  }
+}
+async function waHandleInbound(payload) {
+  for (const entry of payload.entry||[]) for (const change of entry.changes||[]) {
+    const value = change?.value || {};
+    const phoneId = String(value.metadata?.phone_number_id || '');
+    if (!phoneId) continue;
+    const unit = await sql('SELECT * FROM units WHERE wa_phone_id=?').get(phoneId);
+    if (!unit) continue;
+    const names = Object.fromEntries((value.contacts||[]).map(c=>[String(c.wa_id||''), String(c.profile?.name||'')]));
+    for (const msg of value.messages||[]) {
+      try {
+        const from = String(msg.from||''), mid = String(msg.id||'');
+        if (!from || !mid) continue;
+        if (await sql('SELECT id FROM wa_messages WHERE ref=?').get(mid)) continue;
+        const text = msg.type==='text' ? String(msg.text?.body||'') : (msg.type ? '['+msg.type+']' : '[mensagem recebida]');
+        await sql("INSERT INTO wa_conversations (unit,phone,name) VALUES (?,?,?) ON CONFLICT(unit,phone) DO UPDATE SET name=CASE WHEN excluded.name<>'' THEN excluded.name ELSE wa_conversations.name END")
+          .run(unit.id, from, names[from]||'');
+        const conv = await sql('SELECT * FROM wa_conversations WHERE unit=? AND phone=?').get(unit.id, from);
+        await sql('INSERT INTO wa_messages (ref,conversation,direction,body,actor) VALUES (?,?,?,?,?)')
+          .run(mid, conv.id, 'in', text.slice(0,2000), 'cliente');
+        await sql('UPDATE wa_conversations SET last_at=CURRENT_TIMESTAMP, last_in=? WHERE id=?').run(text.slice(0,160), conv.id);
+        const cust = await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id, from);
+        if (cust && conv.customer_id!==cust.id) await sql('UPDATE wa_conversations SET customer_id=? WHERE id=?').run(cust.id, conv.id);
+        if (conv.mode==='human' && conv.human_until > Date.now()) { continue; }
+        clearTimeout(waTimers.get(conv.id));
+        waTimers.set(conv.id, setTimeout(()=>{ waTimers.delete(conv.id); processConversation(conv.id); }, waGroupMs()));
+      } catch (e) { console.log('whatsapp: mensagem ignorada: '+e.message); }
+    }
+  }
+}
 export async function handleRequest(req,res) {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','no-referrer');
@@ -632,6 +838,25 @@ export async function handleRequest(req,res) {
     if (!get && req.headers.origin) {
       const expected = publicUrl ? new URL(publicUrl).host : req.headers.host;
       check(new URL(req.headers.origin).host === expected,'Origem inválida.',403);
+    }
+    if (path === '/api/wa/webhook') {
+      check(features.has('atendimento'),'Função desativada nesta instalação.',404);
+      const s = await waSettings();
+      if (get) {
+        check(s.verifyToken && q.get('hub.mode')==='subscribe' && q.get('hub.verify_token')===s.verifyToken,'Verificação inválida.',403);
+        return respond(res, String(q.get('hub.challenge')||''), 'text/plain; charset=utf-8');
+      }
+      if (post) {
+        const raw = await rawBody(req);
+        if (s.appSecret) {
+          const sig = String(req.headers['x-hub-signature-256']||'');
+          const expected = 'sha256='+createHmac('sha256',s.appSecret).update(raw).digest('hex');
+          check(sig.length===expected.length && timingSafeEqual(Buffer.from(sig),Buffer.from(expected)),'Assinatura inválida.',403);
+        }
+        respond(res,{ok:true});
+        try { await waHandleInbound(JSON.parse(raw.toString('utf8'))); } catch (e) { console.log('whatsapp: payload ignorado: '+e.message); }
+        return;
+      }
     }
     if (get && ['/','/delivery'].includes(path)) {
       res.writeHead(302,{Location:'/unidades/'+brand.slug+'/'+({'/':'cardapio','/delivery':'delivery'}[path])+url.search});
@@ -816,7 +1041,7 @@ export async function handleRequest(req,res) {
       if (!unit) return respond(res,{units:await units(),manager,role:session.role,features:[...features]});
       const tables = (await sql('SELECT * FROM tables WHERE unit=? ORDER BY label').all(unit.id));
       const rows = await sql(`SELECT o.id,o.table_id,o.channel,o.customer,o.address,o.phone,o.notes,o.total,o.fee,o.status,o.created,t.label AS table_label
-        ,o.payment_preference,o.discount,o.redeemed,o.coupon
+        ,o.payment_preference,o.discount,o.redeemed,o.coupon,o.origin
         FROM orders o LEFT JOIN tables t ON t.id=o.table_id WHERE o.unit=? ORDER BY o.id DESC`).all(unit.id);
       const items = await sql(`SELECT i.order_id,i.name,i.price,i.quantity,i.image FROM order_items i
         JOIN orders o ON o.id=i.order_id WHERE o.unit=? ORDER BY i.product`).all(unit.id);
@@ -839,21 +1064,23 @@ export async function handleRequest(req,res) {
       const cash = await sql('SELECT * FROM cash_sessions WHERE unit=? AND closed IS NULL').get(unit.id);
       const coupons = features.has('promocoes') ? await sql('SELECT * FROM coupons WHERE unit=? ORDER BY code').all(unit.id) : [];
       const waiters = features.has('equipe') ? await sql('SELECT * FROM waiters WHERE unit=? ORDER BY name').all(unit.id) : [];
-      return respond(res,{unit,tables,tableStatus,orders,stats,products,catalog:products,manager,role:session.role,features:[...features],banners:await bannersFor(unit.id),panel:await panelSettings(),cash:cash||null,coupons,waiters,...finance});
+      return respond(res,{unit,tables,tableStatus,orders,stats,products,catalog:products,manager,role:session.role,features:[...features],banners:await bannersFor(unit.id),panel:await panelSettings(),whatsapp:(manager || session.role==='gerente') && features.has('atendimento') ? await waSettings() : null,cash:cash||null,coupons,waiters,...finance});
     }
     if (post && path === '/api/staff/unit') {
       const input = await body(req);
       const name = required(input.name,'o nome da unidade',80);
       const pix = clean(input.pix,140);
       check(!pix || /^[^\s]{5,140}$/.test(pix),'Chave Pix inválida.');
+      const waPhoneId = clean(input.waPhoneId,40);
+      check(!waPhoneId || /^\d{5,40}$/.test(waPhoneId),'ID do número do WhatsApp inválido.');
       const values = [name,clean(input.address,240),clean(input.hours,120),Number(input.salon === true),
-        Number(input.delivery === true),integer(input.fee,0,100000),link(input.ifood,true),pix];
+        Number(input.delivery === true),integer(input.fee,0,100000),link(input.ifood,true),pix,waPhoneId];
       check(input.salon || input.delivery,'Selecione pelo menos um canal.');
-      if (unit) (await sql('UPDATE units SET name=?,address=?,hours=?,salon=?,delivery=?,fee=?,ifood=?,pix=? WHERE id=?').run(...values,unit.id));
+      if (unit) (await sql('UPDATE units SET name=?,address=?,hours=?,salon=?,delivery=?,fee=?,ifood=?,pix=?,wa_phone_id=? WHERE id=?').run(...values,unit.id));
       else {
         const slug = slugify(name);
         check(slug,'Informe um nome com letras ou números.');
-        (await sql('INSERT INTO units (slug,name,address,hours,salon,delivery,fee,ifood,pix) VALUES (?,?,?,?,?,?,?,?,?)').run(slug,...values));
+        (await sql('INSERT INTO units (slug,name,address,hours,salon,delivery,fee,ifood,pix,wa_phone_id) VALUES (?,?,?,?,?,?,?,?,?,?)').run(slug,...values));
       }
       return respond(res,{ok:true});
     }
@@ -979,6 +1206,15 @@ export async function handleRequest(req,res) {
       if (input.tierSilver !== undefined) entries['panel.tierSilver'] = String(integer(input.tierSilver, 0, 100000000));
       if (input.tierGold !== undefined) entries['panel.tierGold'] = String(integer(input.tierGold, 0, 100000000));
       if (input.crmMessage !== undefined) entries['panel.crmMessage'] = clean(input.crmMessage, 300);
+      if (input.waToken !== undefined) entries['wa.token'] = clean(input.waToken, 300);
+      if (input.waVerifyToken !== undefined) entries['wa.verifyToken'] = clean(input.waVerifyToken, 200);
+      if (input.waAppSecret !== undefined) entries['wa.appSecret'] = clean(input.waAppSecret, 200);
+      if (input.waPauseHours !== undefined) entries['wa.pauseHours'] = String(integer(input.waPauseHours, 1, 72));
+      if (input.waPersonality !== undefined) entries['wa.personality'] = clean(input.waPersonality, 600);
+      if (input.waRules !== undefined) entries['wa.rules'] = clean(input.waRules, 1200);
+      if (input.aiBaseUrl !== undefined) entries['ai.baseUrl'] = clean(input.aiBaseUrl, 200);
+      if (input.aiKey !== undefined) entries['ai.key'] = clean(input.aiKey, 300);
+      if (input.aiModel !== undefined) entries['ai.model'] = clean(input.aiModel, 120);
       const silver = Number(entries['panel.tierSilver'] ?? current.tierSilver);
       const gold = Number(entries['panel.tierGold'] ?? current.tierGold);
       check(silver < gold,'O nível prata deve começar abaixo do nível ouro.');
@@ -988,6 +1224,39 @@ export async function handleRequest(req,res) {
       check(Object.keys(entries).length,'Nada para salvar.');
       for (const [name,value] of Object.entries(entries))
         await sql('INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value').run(name,String(value));
+      return respond(res,{ok:true});
+    }
+    if (get && path === '/api/staff/conversations') {
+      const conversations = await sql(`SELECT w.*, (SELECT COUNT(*) FROM wa_messages m WHERE m.conversation=w.id) AS messages
+        FROM wa_conversations w WHERE w.unit=? ORDER BY w.last_at DESC LIMIT 200`).all(unit.id);
+      return respond(res,{conversations});
+    }
+    if (get && path === '/api/staff/conversation') {
+      const id = integer(q.get('id'),1,1e9);
+      const conversation = await sql('SELECT * FROM wa_conversations WHERE id=? AND unit=?').get(id,unit.id);
+      check(conversation,'Conversa não encontrada.',404);
+      const messages = await sql('SELECT id,direction,body,actor,created FROM wa_messages WHERE conversation=? ORDER BY id ASC LIMIT 300').all(id);
+      return respond(res,{conversation,messages});
+    }
+    if (post && path === '/api/staff/conversation-reply') {
+      const input = await body(req);
+      const id = integer(input.id,1,1e9);
+      const text = required(input.text,'a mensagem',2000);
+      const conversation = await sql('SELECT * FROM wa_conversations WHERE id=? AND unit=?').get(id,unit.id);
+      check(conversation,'Conversa não encontrada.',404);
+      const s = await waSettings();
+      await waStoreOutbound(unit, conversation, text, s, 'equipe');
+      await sql("UPDATE wa_conversations SET mode='human', human_until=? WHERE id=?").run(Date.now()+s.pauseHours*3600000, id);
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/conversation-mode') {
+      const input = await body(req);
+      const id = integer(input.id,1,1e9);
+      const mode = clean(input.mode,10);
+      check(['ai','human'].includes(mode),'Modo inválido.');
+      const s = await waSettings();
+      check((await sql('UPDATE wa_conversations SET mode=?, human_until=? WHERE id=? AND unit=?')
+        .run(mode, mode==='human'?Date.now()+s.pauseHours*3600000:0, id, unit.id)).changes,'Conversa não encontrada.',404);
       return respond(res,{ok:true});
     }
     if (post && path === '/api/staff/move-table') {
