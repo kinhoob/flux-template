@@ -533,7 +533,11 @@ function staffContent() {
     field('URL da API de IA (compatível com OpenAI)','aiBaseUrl',data.whatsapp.aiBase,'maxlength="200" placeholder="https://generativelanguage.googleapis.com/v1beta/openai"')+
     field('Chave da API de IA','aiKey',data.whatsapp.aiKey,'maxlength="300" placeholder="Chave gratuita do Google AI Studio"')+
     field('Modelo','aiModel',data.whatsapp.aiModel,'maxlength="120" placeholder="gemini-3.5-flash"')+
-    '<button class="button">Salvar atendente</button><p class="error" role="alert"></p></form>':'')+'</div>';
+    '<button class="button">Salvar atendente</button><p class="error" role="alert"></p></form>':'')+
+    (flux?'<div class="panel"><h3>Dados de demonstração</h3>'+
+    '<p class="subtle">Preenche o painel com clientes, pedidos em várias etapas, reservas e despesas fictícios, para testar e apresentar o sistema. '+
+    'Eles ficam marcados com a etiqueta "demo" nos pedidos e saem de uma vez pelo botão abaixo, sem tocar em dados reais.</p>'+
+    '<div class="row">'+button('Gerar dados de demonstração','demo-seed','','outline')+button('Remover dados de demonstração','demo-clear','','outline')+'</div></div>':'')+'</div>';
   if (state.tab==='Promoções') return '<div class="compact">'+bannerForm()+couponForm()+'</div>';
   if (flux && state.tab==='Financeiro') return panels.finance();
   if (flux && state.tab==='Compras') return panels.purchasing();
@@ -988,6 +992,26 @@ document.addEventListener('click',async event=>{
       panels.waOpen(Number(id));
       panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
     }
+    if (flux && action==='wa-sim-open') {
+      const r = await api(staffPath('simulator-open'),{});
+      panels.waOpen(r.id);
+      panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
+    }
+    if (flux && action==='wa-sim-reset') {
+      await api(staffPath('simulator-reset'),{});
+      panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
+      notice('Simulação limpa. Comece de novo quando quiser.');
+    }
+    if (flux && action==='demo-seed') {
+      await api(staffPath('demo-data'),{action:'seed'});
+      await refreshStaff();
+      notice('Dados de demonstração criados: clientes, pedidos, reservas e despesas fictícios.');
+    }
+    if (flux && action==='demo-clear') {
+      await api(staffPath('demo-data'),{action:'clear'});
+      await refreshStaff();
+      notice('Dados de demonstração removidos.');
+    }
     if (flux && action==='wa-mode') {
       await api(staffPath('conversation-mode'),{id:Number(id),mode:target.dataset.mode});
       panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
@@ -1176,6 +1200,10 @@ document.addEventListener('submit',async event=>{
       const photo = await readImage(input.photo);
       await api(staffPath('product'),{...input,photo,removePhoto:!!input.removePhoto,price:Math.round(Number(input.price)*100),salon:!!input.salon,delivery:!!input.delivery});
       await refreshStaff(); notice('Produto salvo.');
+    }
+    if (flux && kind==='wa-sim') {
+      await api(staffPath('simulator-message'),{text:input.text});
+      panels.refreshAtendimento(document.querySelector('#atendimento-panel')).catch(()=>{});
     }
     if (flux && kind==='wa-reply') {
       await api(staffPath('conversation-reply'),{id:Number(input.id),text:input.text});
