@@ -474,7 +474,7 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
   }
   function waOpen(id) { atend.selected = Number(id); }
   const waPaused = c => c.mode==='human' && Number(c.human_until)>Date.now();
-  const waPill = c => waPaused(c) ? '<span class="pill">equipe</span>' : '<span class="pill preparing">IA</span>';
+  const waPill = c => c.phone==='simulador' ? '<span class="pill">simulação</span>' : waPaused(c) ? '<span class="pill">equipe</span>' : '<span class="pill preparing">IA</span>';
   async function refreshAtendimento(el) {
     const d = await api(staffPath('conversations'));
     const convs = d.conversations;
@@ -483,14 +483,19 @@ export function createPanels({escape,attr,brl,button,opt,field,dateLabel,channel
     if (atend.selected) {
       const t = await api(staffPath('conversation')+'&id='+atend.selected);
       const c = t.conversation;
-      thread = '<div class="panel wa-thread"><div class="row bar"><div><h3>'+escape(c.name||c.phone)+'</h3><p class="subtle">'+escape(c.phone)+'</p></div>'+waPill(c)+'</div>'+
-        '<div class="wa-bubbles">'+t.messages.map(m=>'<div class="wa-bubble '+(m.direction==='in'?'in':'out')+'"><p>'+escape(m.body)+'</p>'+
-          '<small>'+(m.direction==='in'?'Cliente':m.actor==='equipe'?'Equipe':'IA')+' · '+dateLabel(m.created)+'</small></div>').join('')+'</div>'+
-        '<div class="row">'+(waPaused(c)?button('Devolver para a IA','wa-mode','data-id="'+c.id+'" data-mode="ai"','mini'):button('Assumir conversa','wa-mode','data-id="'+c.id+'" data-mode="human"','outline mini'))+'</div>'+
-        '<form class="row wa-reply" data-form="wa-reply"><input type="hidden" name="id" value="'+c.id+'">'+
-        '<input name="text" required maxlength="2000" placeholder="Responder como equipe…" autocomplete="off"><button class="button mini">Enviar</button><p class="error" role="alert"></p></form></div>';
+      const isSim = c.phone==='simulador';
+      const bubbles = t.messages.map(m=>'<div class="wa-bubble '+(m.direction==='in'?'in':'out')+'"><p>'+escape(m.body)+'</p>'+
+        '<small>'+(m.direction==='in'?(isSim?'Você (cliente)':'Cliente'):m.actor==='equipe'?'Equipe':'IA')+' · '+dateLabel(m.created)+'</small></div>').join('');
+      thread = '<div class="panel wa-thread"><div class="row bar"><div><h3>'+(isSim?'Simulação':escape(c.name||c.phone))+'</h3><p class="subtle">'+(isSim?'Conversa de teste com a IA. Nada sai pelo WhatsApp.':escape(c.phone))+'</p></div>'+waPill(c)+'</div>'+
+        '<div class="wa-bubbles">'+bubbles+'</div>'+
+        (isSim ?
+          '<form class="row wa-reply" data-form="wa-sim"><input name="text" required maxlength="2000" placeholder="Escreva como se fosse o cliente…" autocomplete="off"><button class="button mini">Enviar</button><p class="error" role="alert"></p></form>'+
+          '<div class="row">'+button('Limpar simulação','wa-sim-reset','','outline mini')+'</div></div>' :
+          '<div class="row">'+(waPaused(c)?button('Devolver para a IA','wa-mode','data-id="'+c.id+'" data-mode="ai"','mini'):button('Assumir conversa','wa-mode','data-id="'+c.id+'" data-mode="human"','outline mini'))+'</div>'+
+          '<form class="row wa-reply" data-form="wa-reply"><input type="hidden" name="id" value="'+c.id+'">'+
+          '<input name="text" required maxlength="2000" placeholder="Responder como equipe…" autocomplete="off"><button class="button mini">Enviar</button><p class="error" role="alert"></p></form></div>');
     }
-    el.innerHTML = '<div class="wa-layout"><div class="panel wa-list"><h3>Conversas</h3>'+
+    el.innerHTML = '<div class="wa-layout"><div class="panel wa-list"><div class="row bar"><h3>Conversas</h3>'+button('Simular conversa','wa-sim-open','','outline mini')+'</div>'+
       (convs.length?convs.map(c=>'<button type="button" class="wa-conv'+(c.id===atend.selected?' active':'')+'" data-action="wa-open" data-id="'+c.id+'">'+
         '<span class="row bar"><strong>'+escape(c.name||c.phone)+'</strong>'+waPill(c)+'</span>'+
         '<small>'+escape(c.last_in||'sem mensagens')+'</small></button>').join(''):
