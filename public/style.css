@@ -223,6 +223,9 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .order-aging.alert{background:#f8d7d5;color:#8f1d17;animation:aging-pulse 1.6s ease-in-out infinite}
 @keyframes aging-pulse{0%,100%{box-shadow:0 0 0 0 #c0392b33}50%{box-shadow:0 0 0 4px #c0392b22}}
 .tag-paused{display:inline-block;margin-left:.35rem;padding:.1rem .45rem;border-radius:999px;font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;background:#f8d7d5;color:#8f1d17}
+.tag-esgotado{display:inline-block;padding:.22rem .6rem;border-radius:999px;font-size:.72rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;background:#f8d7d5;color:#8f1d17}
+.menu-product-paused{opacity:.6}
+.menu-product-paused .product-img,.menu-product-paused .flux-photo-button img{filter:grayscale(.7)}
 .admin-order .pill.ready{background:#dcefe1;color:#1b5b36}
 .admin-order .pill.delivered{background:#ece7dd;color:#575045}
 @media(max-width:740px){
