@@ -957,6 +957,7 @@ async function waHandleInbound(payload) {
     const unit = await sql('SELECT * FROM units WHERE wa_phone_id=?').get(phoneId);
     if (!unit) continue;
     const names = Object.fromEntries((value.contacts||[]).map(c=>[String(c.wa_id||''), String(c.profile?.name||'')]));
+    for (const st of value.statuses||[]) console.log('whatsapp: status '+(st.id||'')+' -> '+(st.status||'')+(st.errors? ' errors:'+JSON.stringify(st.errors):''));
     for (const msg of value.messages||[]) {
       try {
         const from = String(msg.from||''), mid = String(msg.id||'');
