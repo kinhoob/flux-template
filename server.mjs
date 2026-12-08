@@ -310,7 +310,9 @@ for (const [table,column,definition] of [['orders','driver','INTEGER'],['orders'
   ['orders','redeemed','INTEGER NOT NULL DEFAULT 0'],['orders','waiter','INTEGER'],
   ['orders','rating','INTEGER'],['orders','rating_comment',"TEXT NOT NULL DEFAULT ''"],
   ['customers','notes',"TEXT NOT NULL DEFAULT ''"],['coupons','audience',"TEXT NOT NULL DEFAULT 'all'"],
-  ['units','wa_phone_id',"TEXT NOT NULL DEFAULT ''"],['orders','origin',"TEXT NOT NULL DEFAULT ''"]])
+  ['units','wa_phone_id',"TEXT NOT NULL DEFAULT ''"],['orders','origin',"TEXT NOT NULL DEFAULT ''"],
+  ['orders','demo','INTEGER NOT NULL DEFAULT 0'],['customers','demo','INTEGER NOT NULL DEFAULT 0'],
+  ['reservations','demo','INTEGER NOT NULL DEFAULT 0'],['expenses','demo','INTEGER NOT NULL DEFAULT 0']])
   if (!(await sql("SELECT name FROM pragma_table_info('"+table+"') WHERE name='"+column+"'").get()))
     await exec('ALTER TABLE '+table+' ADD COLUMN '+column+' '+definition);
 if (!(await sql("SELECT name FROM pragma_table_info('units') WHERE name='pix'").get()))
@@ -363,7 +365,8 @@ const featureRoutes = {
   'GET /api/staff/reservations':'reservas','POST /api/staff/reservation':'reservas',
   'GET /api/staff/waiters':'equipe','POST /api/staff/waiter':'equipe','GET /api/staff/commissions':'equipe',
   'GET /api/staff/conversations':'atendimento','GET /api/staff/conversation':'atendimento',
-  'POST /api/staff/conversation-reply':'atendimento','POST /api/staff/conversation-mode':'atendimento'
+  'POST /api/staff/conversation-reply':'atendimento','POST /api/staff/conversation-mode':'atendimento',
+  'POST /api/staff/simulator-open':'atendimento','POST /api/staff/simulator-message':'atendimento','POST /api/staff/simulator-reset':'atendimento'
 };
 const operatorAllowed = new Set(['GET /api/staff','POST /api/staff/status','POST /api/staff/payment','POST /api/staff/order','POST /api/staff/move-table']);
 const orderStreams = new Map();
@@ -673,7 +676,7 @@ async function waStoreOutbound(unit, conv, text, s, actor) {
   await sql('INSERT INTO wa_messages (ref,conversation,direction,body,actor) VALUES (?,?,?,?,?)')
     .run('out-'+token(), conv.id, 'out', body, actor);
   await sql('UPDATE wa_conversations SET last_at=CURRENT_TIMESTAMP WHERE id=?').run(conv.id);
-  await waSend(unit, conv.phone, body, s);
+  if (conv.phone!=='simulador') await waSend(unit, conv.phone, body, s);
 }
 const waMoney = cents => 'R$ '+(cents/100).toFixed(2).replace('.',',');
 async function waMenuContext(unit) {
@@ -733,15 +736,16 @@ async function waAskAI(unit, conv, s) {
 async function waAction(unit, conv, a, s) {
   if (!a || typeof a!=='object') return null;
   try {
-    if (a.type==='create_order') {
+    const simPhone = '5581999990000';
+  if (a.type==='create_order') {
       const items = Array.isArray(a.items)?a.items.slice(0,20).map(i=>({id:integer(i.id,1,1e9),quantity:integer(i.quantity,1,30)})):[];
       const order = await createOrder({
         channel: a.channel==='delivery'?'delivery':'counter', unit: unit.id,
         customer: clean(a.customer,80) || conv.name || 'Cliente WhatsApp', address: clean(a.address,300),
-        phone: conv.phone, items, paymentPreference: clean(a.payment,20) || undefined,
+        phone: conv.phone==='simulador' ? simPhone : conv.phone, items, paymentPreference: clean(a.payment,20) || undefined,
         coupon: clean(a.coupon,40) || undefined, redeem: a.redeem!==undefined ? integer(a.redeem,0,100000000) : 0, notes: clean(a.notes,500)
       }, unit.id);
-      await sql("UPDATE orders SET origin='whatsapp' WHERE id=?").run(order.id);
+      await sql("UPDATE orders SET origin=?, demo=? WHERE id=?").run(conv.phone==='simulador'?'simulador':'whatsapp', conv.phone==='simulador'?1:0, order.id);
       const cust = await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id, conv.phone);
       if (cust) await sql('UPDATE wa_conversations SET customer_id=? WHERE id=?').run(cust.id, conv.id);
       let note = 'Pedido #'+order.id+' anotado: '+waMoney(order.total)+(order.channel==='delivery'?' (com entrega)':' (retirada)')+'.';
@@ -763,7 +767,7 @@ async function waAction(unit, conv, a, s) {
       const party = integer(a.party,1,40);
       const customer = clean(a.customer,80) || conv.name || 'Cliente WhatsApp';
       await sql("INSERT INTO reservations (unit,customer,phone,party,starts,notes) VALUES (?,?,?,?,?,'Reserva feita pelo WhatsApp')")
-        .run(unit.id,customer,conv.phone,party,starts);
+        .run(unit.id,customer,conv.phone==='simulador' ? simPhone : conv.phone,party,starts);
       return ['Reservei pra '+party+(party===1?' pessoa':' pessoas')+' no dia '+day.split('-').reverse().join('/')+' às '+time+', no nome '+customer+'. Qualquer imprevisto, é só avisar por aqui.'];
     }
     if (a.type==='handoff') {
@@ -802,6 +806,144 @@ async function processConversation(id) {
   if (pending <= seenIn) { return; }
   await sleep(Math.min(waGroupMs(),3000));
   }
+}
+async function simConversation(unit) {
+  let conv = await sql("SELECT * FROM wa_conversations WHERE unit=? AND phone='simulador'").get(unit.id);
+  if (!conv) {
+    await sql("INSERT INTO wa_conversations (unit,phone,name) VALUES (?,'simulador','Simulação (teste)')").run(unit.id);
+    conv = await sql("SELECT * FROM wa_conversations WHERE unit=? AND phone='simulador'").get(unit.id);
+  }
+  return conv;
+}
+async function demoClear(unitId) {
+  await transaction(async () => {
+    const ids = (await sql('SELECT id FROM orders WHERE unit=? AND demo=1').all(unitId)).map(r=>r.id);
+    for (const id of ids) {
+      await sql('DELETE FROM receipts WHERE order_id=?').run(id);
+      await sql('DELETE FROM order_items WHERE order_id=?').run(id);
+      await sql('DELETE FROM events WHERE order_id=?').run(id);
+    }
+    await sql('DELETE FROM orders WHERE unit=? AND demo=1').run(unitId);
+    await sql('DELETE FROM customers WHERE unit=? AND demo=1').run(unitId);
+    await sql('DELETE FROM reservations WHERE unit=? AND demo=1').run(unitId);
+    await sql('DELETE FROM expenses WHERE unit=? AND demo=1').run(unitId);
+  });
+}
+async function demoSeed(unit) {
+  const menu = (await listings(unit.id)).filter(i=>i.salon || i.delivery);
+  check(menu.length>=3,'Cadastre produtos no cardápio antes de gerar a demonstração.');
+  const tables = await sql('SELECT * FROM tables WHERE unit=? AND active=1 ORDER BY label').all(unit.id);
+  const H = 3600000, D = 24*H, now = Date.now();
+  const tz = 'America/Recife';
+  const ts = t => new Date(t).toISOString().slice(0,19).replace('T',' ');
+  const todayLocal = new Date(now).toLocaleDateString('en-CA',{timeZone:tz});
+  const offset = new Date(now).toLocaleString('en-US',{timeZone:tz,timeZoneName:'longOffset'}).match(/GMT([+-])(\d{2}):(\d{2})/);
+  const offMin = (offset ? (offset[1]==='-'?-1:1)*(Number(offset[2])*60+Number(offset[3])) : -180);
+  const startToday = Date.parse(todayLocal+'T00:00:00Z') - offMin*60000;
+  const at = (daysAgo,hh,mm) => startToday - daysAgo*D + hh*H + (mm||0)*60000;
+  const dayStr = d => new Date(startToday + d*D).toLocaleDateString('en-CA',{timeZone:tz});
+  const custDefs = [
+    ['Ana Beatriz Souza','5581976543201','12-03',1850,'Prefere retirada no balcão.'],
+    ['Carlos Eduardo Ramos','5581976543202','',0,''],
+    ['Fernanda Lima','5581976543203','07-27',4200,'Alérgica a camarão.'],
+    ['João Pedro Almeida','5581976543204','',900,''],
+    ['Mariana Alves','5581976543205','',6400,'Cliente VIP: atende rápido e pede toda semana.'],
+    ['Rafael Costa','5581976543206','11-05',0,''],
+    ['Patrícia Gomes','5581976543207','',2100,''],
+    ['Lucas Ferreira','5581976543208','',300,'']
+  ];
+  const addrPool = ['Rua das Flores, 120, Graças','Av. Boa Viagem, 4550, ap 302, Boa Viagem','Rua do Hospício, 88, Boa Vista','Rua Quarenta e Oito, 210, Espinheiro','Av. Conde da Boa Vista, 900, Centro'];
+  const payCycle = ['pix','dinheiro','credito','debito','pix','credito'];
+  const ratingPool = [[5,'Comida excelente, chegou quentinha!'],[5,'Muito bom, pedido certinho.'],[4,'Bom, só demorou um pouquinho.'],[5,'O melhor da região, sem exagero.'],[4,'']];
+  await transaction(async () => {
+    const custIds = [];
+    for (const [name,phone,birthday,points,notes] of custDefs)
+      custIds.push(Number((await sql('INSERT INTO customers (unit,phone,name,birthday,points,notes,demo) VALUES (?,?,?,?,?,?,1)').run(unit.id,phone,name,birthday,points,notes)).lastInsertRowid));
+    let cursor = 0;
+    const pick = (n,delivery) => {
+      const pool = menu.filter(i=>delivery?i.delivery:i.salon);
+      const out = [];
+      for (let k=0;k<n;k++) { const it = pool[(cursor+k)%pool.length]; out.push({id:it.id,name:it.name,price:it.price,quantity:k%2?1:2}); }
+      cursor += n;
+      return out;
+    };
+    const insertOrder = async o => {
+      const id = Number((await sql('INSERT INTO orders (token,unit,table_id,channel,customer,address,phone,notes,total,fee,status,created,customer_id,payment_preference,discount,redeemed,rating,rating_comment,origin,demo) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)')
+        .run(token(),unit.id,o.table||null,o.channel,o.customer,o.address||'',o.phone,o.notes||'',o.total,o.fee||0,o.status,ts(o.at),o.customerId||null,o.pay||'',o.discount||0,o.redeemed||0,o.rating||null,o.ratingComment||'',o.origin||'')).lastInsertRowid);
+      for (const it of o.items) await sql('INSERT INTO order_items (order_id,product,name,price,quantity) VALUES (?,?,?,?,?)').run(id,it.id,it.name,it.price,it.quantity);
+      for (const [st,plus] of o.events) await sql('INSERT INTO events (order_id,status,time) VALUES (?,?,?)').run(id,st,ts(o.at+plus*60000));
+      if (o.paid) await sql('INSERT INTO receipts (order_id,method,amount,created) VALUES (?,?,?,?)').run(id,o.pay||'pix',o.total-(o.discount||0)-(o.redeemed||0),ts(o.at+50*60000));
+      return id;
+    };
+    let payN = 0, rateN = 0, custN = 0;
+    const histPlan = [[6,3],[5,4],[4,4],[3,5],[2,4],[1,5]];
+    const slots = [[11,45],[12,30],[13,15],[18,40],[19,25],[20,10],[21,0]];
+    let slotN = 0;
+    for (const [daysAgo,count] of histPlan) {
+      for (let k=0;k<count;k++) {
+        const [hh,mm] = slots[slotN++ % slots.length];
+        const channel = k%3===0 ? 'delivery' : (k%3===1 && tables.length ? 'waiter' : 'counter');
+        const withCust = custN%10 < 7;
+        const c = custDefs[custN % custDefs.length]; custN++;
+        const items = pick(1+((slotN+k)%3), channel==='delivery');
+        const total = items.reduce((t,i)=>t+i.price*i.quantity,0) + (channel==='delivery'?unit.fee:0);
+        const rated = (slotN+k)%5<2;
+        const [rating,comment] = rated ? ratingPool[rateN++ % ratingPool.length] : [null,''];
+        await insertOrder({
+          at: at(daysAgo,hh,mm), channel, items, total, fee: channel==='delivery'?unit.fee:0, status:'delivered',
+          customer: withCust?c[0]:(channel==='counter'?'Balcão':'Cliente '+c[0].split(' ')[0]), phone: withCust?c[1]:'', customerId: withCust?custIds[(custN-1)%custDefs.length]:null,
+          address: channel==='delivery'?addrPool[(slotN+k)%addrPool.length]:'', table: channel==='waiter'?tables[(slotN+k)%tables.length].id:null,
+          pay: payCycle[payN++ % payCycle.length], paid: true, rating, ratingComment: comment,
+          discount: (slotN+k)%9===0?1000:0, redeemed: (slotN+k)%13===0?800:0,
+          events: channel==='delivery' ? [['received',0],['preparing',9],['ready',24],['dispatch',33],['delivered',55]] : [['received',0],['preparing',8],['ready',22],['delivered',38]]
+        });
+      }
+    }
+    for (const [hh,mm] of [[11,55],[12,40],[18,10]]) {
+      if (at(0,hh,mm) > now - 40*60000) continue;
+      const c = custDefs[custN % custDefs.length]; custN++;
+      const items = pick(2, false);
+      await insertOrder({
+        at: at(0,hh,mm), channel:'counter', items, total: items.reduce((t,i)=>t+i.price*i.quantity,0), status:'delivered',
+        customer: c[0], phone: c[1], customerId: custIds[(custN-1)%custDefs.length],
+        pay: payCycle[payN++ % payCycle.length], paid: true,
+        events: [['received',0],['preparing',7],['ready',19],['delivered',30]]
+      });
+    }
+    // pedidos abertos (kanban/KDS ao vivo)
+    const openPlan = [
+      {minus: 4, channel:'waiter', status:'received', table: tables[4]?tables[4].id:null, events:[['received',0]], pay:'', paid:false, cust:0},
+      {minus: 12, channel:'delivery', status:'received', events:[['received',0]], pay:'pix', paid:false, cust:4, origin:'whatsapp'},
+      {minus: 18, channel:'waiter', status:'preparing', table: tables[2]?tables[2].id:null, events:[['received',0],['preparing',6]], pay:'', paid:false, cust:1},
+      {minus: 26, channel:'counter', status:'received', events:[['received',0]], pay:'pix', paid:true, cust:2},
+      {minus: 34, channel:'counter', status:'ready', events:[['received',0],['preparing',8],['ready',20]], pay:'credito', paid:false, cust:3},
+      {minus: 42, channel:'delivery', status:'dispatch', events:[['received',0],['preparing',8],['ready',22],['dispatch',32]], pay:'dinheiro', paid:false, cust:5}
+    ];
+    for (const o of openPlan) {
+      if (o.channel==='waiter' && !o.table) continue;
+      const c = custDefs[o.cust];
+      const items = pick(1+((o.minus)%3), o.channel==='delivery');
+      await insertOrder({
+        at: now - o.minus*60000, channel: o.channel, items, total: items.reduce((t,i)=>t+i.price*i.quantity,0) + (o.channel==='delivery'?unit.fee:0),
+        fee: o.channel==='delivery'?unit.fee:0, status: o.status, customer: c[0], phone: c[1], customerId: custIds[o.cust],
+        address: o.channel==='delivery'?addrPool[o.cust % addrPool.length]:'', table: o.table||null,
+        pay: o.pay, paid: o.paid, events: o.events, origin: o.origin||''
+      });
+    }
+    const cancelItems = pick(2, true);
+    await insertOrder({
+      at: at(2,20,40), channel:'delivery', items: cancelItems, total: cancelItems.reduce((t,i)=>t+i.price*i.quantity,0)+unit.fee, fee: unit.fee,
+      status:'cancelled', customer: custDefs[6][0], phone: custDefs[6][1], customerId: custIds[6], address: addrPool[2],
+      pay:'', paid:false, notes:'Cliente cancelou: imprevisto em casa.', events: [['received',0],['cancelled',9]]
+    });
+    const resv = [[1,'19:30',0,4],[1,'20:00',5,2],[2,'12:30',2,6]];
+    for (const [d,time,ci,party] of resv)
+      await sql('INSERT INTO reservations (unit,customer,phone,party,starts,status,notes,demo) VALUES (?,?,?,?,?,?,?,1)')
+        .run(unit.id, custDefs[ci][0], custDefs[ci][1], party, dayStr(d)+'T'+time, 'confirmed', 'Reserva de demonstração');
+    const expDefs = [['Hortifruti e verduras da semana',18740,2],['Botijão de gás 13kg',11500,3],['Embalagens para delivery',8990,1],['Fornecedor de carnes',24600,4]];
+    for (const [desc,amount,daysAgo] of expDefs)
+      await sql('INSERT INTO expenses (unit,description,amount,created,demo) VALUES (?,?,?,?,1)').run(unit.id,desc,amount,ts(at(daysAgo,9,15)));
+  });
 }
 async function waHandleInbound(payload) {
   const toProcess = [];
@@ -1049,7 +1191,7 @@ export async function handleRequest(req,res) {
       if (!unit) return respond(res,{units:await units(),manager,role:session.role,features:[...features]});
       const tables = (await sql('SELECT * FROM tables WHERE unit=? ORDER BY label').all(unit.id));
       const rows = await sql(`SELECT o.id,o.table_id,o.channel,o.customer,o.address,o.phone,o.notes,o.total,o.fee,o.status,o.created,t.label AS table_label
-        ,o.payment_preference,o.discount,o.redeemed,o.coupon,o.origin
+        ,o.payment_preference,o.discount,o.redeemed,o.coupon,o.origin,o.demo,o.rating,o.rating_comment
         FROM orders o LEFT JOIN tables t ON t.id=o.table_id WHERE o.unit=? ORDER BY o.id DESC`).all(unit.id);
       const items = await sql(`SELECT i.order_id,i.name,i.price,i.quantity,i.image FROM order_items i
         JOIN orders o ON o.id=i.order_id WHERE o.unit=? ORDER BY i.product`).all(unit.id);
@@ -1265,6 +1407,39 @@ export async function handleRequest(req,res) {
       const s = await waSettings();
       check((await sql('UPDATE wa_conversations SET mode=?, human_until=? WHERE id=? AND unit=?')
         .run(mode, mode==='human'?Date.now()+s.pauseHours*3600000:0, id, unit.id)).changes,'Conversa não encontrada.',404);
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/simulator-open') {
+      const conv = await simConversation(unit);
+      return respond(res,{id:conv.id});
+    }
+    if (post && path === '/api/staff/simulator-message') {
+      const input = await body(req);
+      const text = clean(input.text,2000);
+      check(text,'Escreva uma mensagem para simular.');
+      const conv = await simConversation(unit);
+      await sql('INSERT INTO wa_messages (ref,conversation,direction,body,actor) VALUES (?,?,?,?,?)')
+        .run('sim-in-'+token(), conv.id, 'in', text, 'cliente');
+      await sql('UPDATE wa_conversations SET last_at=CURRENT_TIMESTAMP, last_in=? WHERE id=?').run(text.slice(0,160), conv.id);
+      if (!(conv.mode==='human' && Number(conv.human_until)>Date.now())) await processConversation(conv.id);
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/simulator-reset') {
+      const conv = await sql("SELECT * FROM wa_conversations WHERE unit=? AND phone='simulador'").get(unit.id);
+      if (conv) {
+        await sql('DELETE FROM wa_messages WHERE conversation=?').run(conv.id);
+        await sql("UPDATE wa_conversations SET mode='ai', human_until=0, last_in='', customer_id=NULL WHERE id=?").run(conv.id);
+      }
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/demo-data') {
+      check(manager || session.role==='gerente','Só o gerente ou a matriz gerencia os dados de demonstração.',403);
+      const input = await body(req);
+      const action = clean(input.action,10);
+      check(['seed','clear'].includes(action),'Ação inválida.');
+      check(action!=='seed' || !(await sql('SELECT id FROM orders WHERE unit=? AND demo=1 LIMIT 1').get(unit.id)),'Já existem dados de demonstração. Remova-os antes de gerar novos.',409);
+      await demoClear(unit.id);
+      if (action==='seed') await demoSeed(unit);
       return respond(res,{ok:true});
     }
     if (post && path === '/api/staff/move-table') {
