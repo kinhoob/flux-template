@@ -191,7 +191,8 @@ function storefront() {
 }
 
 function productAddButton(item) {
-  if ((!tableToken && state.mode!=='delivery') || item.unavailable) return '';
+  if (item.unavailable) return '<span class="tag-esgotado">Esgotado</span>';
+  if (!tableToken && state.mode!=='delivery') return '';
   return button(state.cart.has(item.id)?'Adicionar mais':'Adicionar','add',
     'data-id="'+item.id+'" aria-label="Adicionar '+attr(item.name)+'"','mini product-add');
 }
@@ -199,7 +200,7 @@ function productCard(item) {
   const image = item.image?'<img loading="lazy" decoding="async" class="product-img" alt="" src="'+attr(item.image)+'">':'';
   const photo = flux && image?'<button type="button" class="flux-photo-button" data-action="product-photo" data-id="'+item.id+
     '" aria-label="Ampliar foto de '+attr(item.name)+'">'+image+'</button>':image;
-  return '<article class="card menu-product">'+
+  return '<article class="card menu-product'+(item.unavailable?' menu-product-paused':'')+'">'+
     photo+
     '<div class="card-body"><h3>'+escape(item.name)+'</h3>'+(item.description?'<p>'+escape(item.description)+'</p>':'')+
     '<div class="row"><span class="price">'+brl(item.price)+'</span>'+productAddButton(item)+'</div></div></article>';
