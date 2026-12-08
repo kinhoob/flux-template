@@ -626,18 +626,41 @@ const navIcons = {
   Clientes:'<circle cx="9" cy="8" r="3"/><circle cx="17" cy="10" r="2"/><path d="M3 20c0-3.5 2.5-6 6-6s6 2.5 6 6"/><path d="M15.5 14.5c2.6.4 4.5 2.6 4.5 5.5"/>',
   Atendimento:'<path d="M12 3a9 9 0 0 0-7.8 13.5L3 21l4.7-1.2A9 9 0 1 0 12 3z"/><path d="M8.5 10.5h7M8.5 14h4.5"/>',
   Reservas:'<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="M9 15l2 2 4-4"/>',
-  Equipe:'<circle cx="12" cy="7" r="3"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/><path d="M12 14v3M10.5 16h3"/>'
+  Equipe:'<circle cx="12" cy="7" r="3"/><path d="M5 21c0-4 3-7 7-7s7 3 7 7"/><path d="M12 14v3M10.5 16h3"/>',
+  'Operação':'<path d="M13 2L4.5 13.5H11l-1 8.5L18.5 10.5H12z"/>'
 };
 const navIcon = tab => '<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(navIcons[tab]||'')+'</svg>';
+const navChevron = '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
+function navOpenGroups() {
+  try { return new Set(JSON.parse(localStorage.getItem('flux-nav-open')||'[]')); } catch { return new Set(); }
+}
+function saveNavOpen() {
+  try { localStorage.setItem('flux-nav-open',JSON.stringify([...main.querySelectorAll('.admin-nav-group.open')].map(g=>g.dataset.group))); } catch {}
+}
+function updateNavActive() {
+  main.querySelectorAll('.admin-nav-group').forEach(g=>{
+    const has = !!g.querySelector('[data-tab][aria-pressed="true"]');
+    g.classList.toggle('has-active',has);
+    if (has) { g.classList.add('open'); g.querySelector('.nav-parent')?.setAttribute('aria-expanded','true'); }
+  });
+}
 function staffNavigation(groups) {
+  const openGroups = navOpenGroups();
+  const tabButton = tab=>{
+    const name = tab==='Garçom'?'Lançar pedido':tab;
+    return '<button type="button" class="button outline nav-tab" data-action="tab" data-tab="'+tab+'" aria-pressed="'+(tab===state.tab)+'" title="'+attr(name)+'">'+
+      navIcon(tab)+'<span class="nav-label">'+escape(name)+'</span></button>';
+  };
   return '<nav class="admin-nav" aria-label="Funções da unidade">'+
     '<button type="button" class="nav-toggle" title="Recolher ou expandir o menu"><span class="nav-toggle-icon">«</span><span class="nav-label">Recolher menu</span></button>'+
-    groups.map(([label,tabs])=>
-    '<div class="admin-nav-group"><p>'+label+'</p>'+tabs.map(tab=>{
-      const name = tab==='Garçom'?'Lançar pedido':tab;
-      return '<button type="button" class="button outline" data-action="tab" data-tab="'+tab+'" aria-pressed="'+(tab===state.tab)+'" title="'+attr(name)+'">'+
-        navIcon(tab)+'<span class="nav-label">'+escape(name)+'</span></button>';
-    }).join('')+'</div>').join('')+'</nav>';
+    groups.map(([label,tabs])=>{
+      if (tabs.length===1) return tabButton(tabs[0]);
+      const isOpen = openGroups.has(label) || tabs.includes(state.tab);
+      return '<div class="admin-nav-group'+(isOpen?' open':'')+(tabs.includes(state.tab)?' has-active':'')+'" data-group="'+attr(label)+'">'+
+        '<button type="button" class="button outline nav-parent" data-action="group" data-group="'+attr(label)+'" aria-expanded="'+isOpen+'" title="'+attr(label)+'">'+
+        navIcon(label)+'<span class="nav-label">'+escape(label)+'</span>'+navChevron+'</button>'+
+        '<div class="nav-children"><div class="nav-children-inner">'+tabs.map(tabButton).join('')+'</div></div></div>';
+    }).join('')+'</nav>';
 }
 function staffPage() {
   const [title,description] = staffSections[state.tab];
@@ -674,16 +697,20 @@ async function refreshStaff(soft=false) {
     Compras:'compras',Entregas:'motoboys',Clientes:'crm',Reservas:'reservas',Equipe:'equipe',Financeiro:'financeiro',Atendimento:'atendimento'};
   const operatorTabs = new Set(['Pedidos','Delivery','Balcão','PDV','KDS','Mesas']);
   let groups = data.unit ? (flux ? [
-    ['Salão',['Pedidos','Balcão','PDV',...(data.unit.salon?['Mesas','Reservas']:[])]],
-    ['Delivery',['Delivery','Entregas']],
-    ['Produção',['KDS']],
-    ['Caixa e gestão',['Caixa','Faturamento','Financeiro','Análise']],
-    ['Loja',['Cardápio','Promoções','Estoque','Compras','Clientes','Atendimento','Equipe','Configurações']]
+    ['Operação',['Pedidos','Delivery','Balcão','PDV','KDS',...(data.unit.salon?['Mesas','Reservas']:[]),'Entregas']],
+    ['Atendimento',['Atendimento']],
+    ['Clientes',['Clientes']],
+    ['Cardápio',['Cardápio','Promoções','Estoque','Compras']],
+    ['Financeiro',['Caixa','Faturamento','Financeiro','Análise']],
+    ['Configurações',['Configurações','Equipe']]
   ] : [
-    ['Atendimento',['Pedidos',...(data.unit.delivery?['Delivery']:[]),...(data.unit.salon?['Garçom','Mesas']:[])]],
-    ['Loja',['Cardápio','Promoções']],
-    ['Gestão',['Financeiro','Entregas','Clientes','Atendimento','Equipe','Faturamento','Configurações']]
-  ]) : [['Rede',['Unidades',...(feats.has('matriz')?['Matriz']:[]),...(feats.has('catalogo')?['Catálogo']:[])]]];
+    ['Operação',['Pedidos',...(data.unit.delivery?['Delivery']:[]),...(data.unit.salon?['Garçom','Mesas']:[]),'Entregas']],
+    ['Atendimento',['Atendimento']],
+    ['Clientes',['Clientes']],
+    ['Cardápio',['Cardápio','Promoções']],
+    ['Financeiro',['Financeiro','Faturamento']],
+    ['Configurações',['Configurações','Equipe']]
+  ]) : [['Unidades',['Unidades']],...(feats.has('matriz')?[['Matriz',['Matriz']]]:[]),...(feats.has('catalogo')?[['Catálogo',['Catálogo']]]:[])];
   groups = groups.map(([label,items])=>[label,items.filter(tab=>{
     if (data.role==='operador' && !operatorTabs.has(tab)) return false;
     const need = tabFeature[tab];
@@ -827,6 +854,28 @@ document.addEventListener('click',async event=>{
       state.tab=tab; state.orderFilter='';
       staffView();
       main.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===tab)));
+      updateNavActive();
+    }
+    if (action==='group') {
+      const wrap = target.closest('.admin-nav-group');
+      const firstTab = wrap?.querySelector('[data-tab]')?.dataset.tab;
+      const rail = main.querySelector('.admin-layout')?.classList.contains('nav-collapsed');
+      if (wrap && firstTab) {
+        if (!rail && wrap.classList.contains('has-active')) {
+          const open = !wrap.classList.contains('open');
+          wrap.classList.toggle('open',open);
+          target.setAttribute('aria-expanded',String(open));
+          saveNavOpen();
+        } else {
+          wrap.classList.add('open');
+          target.setAttribute('aria-expanded','true');
+          saveNavOpen();
+          state.tab=firstTab; state.orderFilter='';
+          staffView();
+          main.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===firstTab)));
+          updateNavActive();
+        }
+      }
     }
     if (action==='order-filter') {
       state.orderFilter = state.orderFilter===status ? '' : status;
