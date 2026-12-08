@@ -413,8 +413,13 @@ function orderCard(o) {
     o.status==='dispatch' ? 'delivered' : nextStatus(o.status);
   const action = {preparing:'Iniciar preparo',ready:'Marcar como pronto',dispatch:'Despachar entrega',delivered:'Marcar como entregue'}[next];
   const where = o.table_label ? 'Mesa '+escape(o.table_label) : escape(o.customer);
+  const mins = Math.max(0,Math.floor((Date.now()-Date.parse(o.created.replace(' ','T')+'Z'))/60000));
+  const target = data.panel?.kdsTarget || 20;
+  const waiting = mins<1 ? 'agora' : mins<60 ? mins+' min' : Math.floor(mins/60)+'h'+String(mins%60).padStart(2,'0');
+  const aging = o.status==='delivered' || o.status==='cancelled' ? '' :
+    '<span class="order-aging '+(mins>target?'alert':mins>target/2?'warn':'ok')+'" title="Tempo de espera · meta de '+target+' min">'+(mins<1?waiting:'há '+waiting)+'</span>';
   return '<article class="panel admin-order" data-oid="'+o.id+'"><div class="row bar"><div><span class="order-number">#'+o.id+
-    ' · <time datetime="'+attr(o.created.replace(' ','T')+'Z')+'">'+dateLabel(o.created)+'</time></span><h3>'+where+'</h3></div>'+
+    ' · <time datetime="'+attr(o.created.replace(' ','T')+'Z')+'">'+dateLabel(o.created)+'</time>'+aging+'</span><h3>'+where+'</h3></div>'+
     '<span class="pill '+o.status+'">'+statuses[o.status]+'</span></div>'+
     '<div class="admin-order-items">'+lines(o.items)+'</div>'+
     '<details class="admin-order-details"><summary>Detalhes</summary>'+
@@ -485,7 +490,9 @@ function productsForm() {
   const p = state.editProduct ? data.catalog.find(product=>product.id===state.editProduct) : null;
   const listing = p && data.products.find(item=>item.id===p.id);
   return '<div class="split"><div class="panel"><h3>Catálogo</h3>'+button('Cadastrar produto','product','data-id="0"','outline mini')+
-    data.catalog.map(item=>'<div class="line"><span class="item-line">'+itemPhoto(item)+'<span>'+escape(item.name)+' · '+brl(item.price)+'</span></span>'+button('Editar','product','data-id="'+item.id+'"','outline mini')+'</div>').join('')+'</div>'+
+    data.catalog.map(item=>'<div class="line"><span class="item-line">'+itemPhoto(item)+'<span>'+escape(item.name)+' · '+brl(item.price)+(item.unavailable?' <span class="tag-paused">pausado</span>':'')+'</span></span>'+
+    button(item.unavailable?'Reativar':'Pausar','pause-item','data-id="'+item.id+'" data-paused="'+(item.unavailable?'0':'1')+'" title="'+(item.unavailable?'Volta a aparecer no cardápio':'Some do cardápio sem apagar o produto')+'"','outline mini')+
+    button('Editar','product','data-id="'+item.id+'"','outline mini')+'</div>').join('')+'</div>'+
     '<form class="panel" data-form="product"><h3>'+(p?'Editar produto':'Cadastrar produto')+'</h3>'+
     '<p class="subtle">As alterações valem somente para '+escape(data.unit.name)+'.</p>'+
     '<input type="hidden" name="id" value="'+(p?.id||'')+'">'+field('Nome','name',p?.name,'required')+field('Categoria','category',p?.category,'required')+
@@ -886,6 +893,11 @@ document.addEventListener('click',async event=>{
       state.editProduct=Number(id);
       document.querySelector('#staff-content').innerHTML=staffPage();
       document.querySelector('[data-form="product"] input[name="name"]').focus();
+    }
+    if (action==='pause-item') {
+      target.disabled = true;
+      try { await api(staffPath('product-pause'),{product:Number(id),paused:target.dataset.paused==='1'}); await refreshStaff(); }
+      finally { target.disabled = false; }
     }
     if (action==='status') {
       target.disabled = true;
