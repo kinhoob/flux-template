@@ -187,6 +187,9 @@ await transaction(async () => {
   if (!(await sql("SELECT name FROM pragma_table_info('listings') WHERE name='name'").get())) {
     await exec('ALTER TABLE listings ADD COLUMN name TEXT; ALTER TABLE listings ADD COLUMN category TEXT; ALTER TABLE listings ADD COLUMN description TEXT; ALTER TABLE listings ADD COLUMN image TEXT;');
   }
+  if (!(await sql("SELECT name FROM pragma_table_info('listings') WHERE name='paused'").get())) {
+    await exec('ALTER TABLE listings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0');
+  }
   if (!(await sql("SELECT name FROM pragma_table_info('order_items') WHERE name='image'").get())) {
     await exec("ALTER TABLE order_items ADD COLUMN image TEXT NOT NULL DEFAULT ''");
   }
@@ -476,7 +479,7 @@ function uploadedImage(value) {
   return {mime,bytes};
 }
 const listings = async (unit) => (await sql(`SELECT p.id, COALESCE(l.name,p.name) AS name,COALESCE(l.category,p.category) AS category,
-  COALESCE(l.description,p.description) AS description,COALESCE(l.image,p.image) AS image,l.price,l.salon,l.delivery
+  COALESCE(l.description,p.description) AS description,COALESCE(l.image,p.image) AS image,l.price,l.salon,l.delivery,l.paused AS unavailable
   FROM listings l JOIN products p ON p.id=l.product WHERE l.unit=? ORDER BY p.id`).all(unit));
 const tableByToken = async (key) => (await sql('SELECT * FROM tables WHERE token=? AND active=1').get(key));
 const orderItems = async (id) => (await sql('SELECT name,price,quantity,image FROM order_items WHERE order_id=? ORDER BY product').all(id));
@@ -538,7 +541,7 @@ async function createOrder(input, staffUnit) {
     const digits = phone.replace(/\D/g,'');
     check(!phone || (/^\+?[\d ().-]+$/.test(phone) && /^(?:\d{10,11}|55\d{10,11})$/.test(digits)), 'Informe um telefone com DDD.');
     check(Array.isArray(input.items) && input.items.length > 0 && input.items.length <= 50,'Selecione os itens.');
-    const available = new Map((await listings(unit.id)).filter(item => channel === 'delivery' ? item.delivery : item.salon).map(item => [item.id,item]));
+    const available = new Map((await listings(unit.id)).filter(item => (channel === 'delivery' ? item.delivery : item.salon) && !item.unavailable).map(item => [item.id,item]));
     const selected = new Map();
     let total = channel === 'delivery' ? unit.fee : 0;
     for (const line of input.items) {
@@ -682,7 +685,7 @@ async function waStoreOutbound(unit, conv, text, s, actor) {
 }
 const waMoney = cents => 'R$ '+(cents/100).toFixed(2).replace('.',',');
 async function waMenuContext(unit) {
-  const items = (await listings(unit.id)).filter(i=>i.delivery).slice(0,80);
+  const items = (await listings(unit.id)).filter(i=>i.delivery && !i.unavailable).slice(0,80);
   const byCat = new Map();
   for (const i of items) { if (!byCat.has(i.category)) byCat.set(i.category,[]); byCat.get(i.category).push('#'+i.id+' '+i.name+' '+waMoney(i.price)); }
   return [...byCat].map(([c,lines])=>c+': '+lines.join(' | ')).join('\n') || '(cardápio vazio)';
@@ -1345,6 +1348,13 @@ export async function handleRequest(req,res) {
           name=excluded.name,category=excluded.category,description=excluded.description,image=excluded.image`)
           .run(unit.id,id,integer(input.price,1,1000000),Number(input.salon === true),Number(input.delivery === true),...values);
       });
+      return respond(res,{ok:true});
+    }
+    if (post && path === '/api/staff/product-pause') {
+      const input = await body(req);
+      const product = integer(input.product,1,1e9);
+      const updated = (await sql('UPDATE listings SET paused=? WHERE unit=? AND product=?').run(input.paused===true?1:0,unit.id,product));
+      check(updated.changes>0,'Produto não encontrado nesta unidade.',404);
       return respond(res,{ok:true});
     }
     if (post && path === '/api/staff/panel') {
