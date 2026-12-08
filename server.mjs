@@ -645,6 +645,7 @@ const waBusy = new Set();
 const graphBase = () => config('WA_GRAPH_URL') || 'https://graph.facebook.com/v21.0';
 const waGroupMs = () => { const v = config('WA_GROUP_MS'); return v ? Math.max(200, Number(v)||8000) : 8000; };
 const waGapMs = () => { const v = config('WA_SEND_GAP_MS'); return v ? Math.max(0, Number(v)||0) : 1200; };
+const waNormalizeBr = to => { const d = String(to).replace(/\D/g,''); return /^55\d{10}$/.test(d) ? d.slice(0,4)+'9'+d.slice(4) : d; };
 async function waSettings() {
   const rows = await sql("SELECT name,value FROM settings WHERE name LIKE 'wa.%' OR name LIKE 'ai.%'").all();
   const m = Object.fromEntries(rows.map(r=>[r.name,r.value]));
@@ -665,6 +666,7 @@ async function rawBody(req, limit=1000000) {
 }
 async function waSend(unit, to, text, s) {
   if (!unit.wa_phone_id || !s.token) { console.log('whatsapp: credenciais ausentes; mensagem só registrada.'); return false; }
+  to = waNormalizeBr(to);
   const resp = await fetch(graphBase()+'/'+unit.wa_phone_id+'/messages',{method:'POST',
     headers:{'Content-Type':'application/json',Authorization:'Bearer '+s.token},
     body:JSON.stringify({messaging_product:'whatsapp',to,type:'text',text:{body:text}})});
@@ -2042,4 +2044,5 @@ if (process.argv[1] && root && fileURLToPath(import.meta.url) === process.argv[1
   const port = Number(config('PORT') || 3000);
   createServer(handleRequest).listen(port,host,() => console.log(brand.name + ' • http://' + host + ':' + port));
 }
+
 
