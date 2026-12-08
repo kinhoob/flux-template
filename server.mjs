@@ -702,10 +702,11 @@ async function waAskAI(unit, conv, s) {
   const history = await sql('SELECT direction,body FROM wa_messages WHERE conversation=? ORDER BY id DESC LIMIT 20').all(conv.id);
   history.reverse();
   const hoje = new Date();
+  const waTz = config('TIMEZONE') || 'America/Recife';
   const system = [
     s.personality || 'Você é o atendente de WhatsApp de '+unit.name+'. Fale como gente de verdade: mensagens curtas, naturais, no máximo 1 emoji por mensagem, sem listas, sem markdown, sem negrito.',
     'Unidade: '+unit.name+(unit.hours?'\nHorário: '+unit.hours:'')+(unit.address?'\nEndereço: '+unit.address:'')+(unit.delivery?'\nTaxa de entrega: '+waMoney(unit.fee):''),
-    'Hoje é '+hoje.toLocaleDateString('pt-BR')+', agora são '+hoje.toLocaleTimeString('pt-BR').slice(0,5)+'.',
+    'Hoje é '+hoje.toLocaleDateString('pt-BR',{timeZone:waTz})+', agora são '+hoje.toLocaleTimeString('pt-BR',{timeZone:waTz}).slice(0,5)+' (horário local).',
     'Cardápio (use somente estes itens, ids e preços):\n'+await waMenuContext(unit),
     await waCustomerContext(unit, conv),
     s.rules ? 'Regras da casa:\n'+s.rules : '',
