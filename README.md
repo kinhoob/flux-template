@@ -51,6 +51,7 @@ Para operar fora do computador local, hospede com Node.js 22.13 ou superior, HTT
 - `FLUX_HOST`, `FLUX_PORT` e `FLUX_DB`: interface, porta e caminho do SQLite, se precisar mudar os padrões.
 - `FLUX_FEATURES`: para clientes menores, liste as funções que ficam ativas, separadas por vírgula: `kds,mesas,caixa,financeiro,estoque,analise,promocoes,matriz,catalogo,compras,motoboys,crm,reservas,equipe,atendimento`. Vazio (padrão) ativa tudo. Funções fora da lista somem da navegação e as rotas correspondentes deixam de responder.
 - `FLUX_GEMINI_API_KEY`: chave do Google AI Studio (plano gratuito) usada pelo atendente de WhatsApp. Sem ela e sem chave salva no painel, o atendente registra as conversas mas não responde.
+- `FLUX_TIMEZONE`: fuso horário que o atendente usa para saber o dia e a hora atuais (padrão `America/Recife`). Ajuste se o restaurante fica em outro fuso.
 
 ### Atendente de WhatsApp (Meta Cloud API)
 
