@@ -81,6 +81,8 @@ export function createOperations({escape,brl,button,opt,field,dateLabel,channels
       const ticket = button('Imprimir ticket','order-print','data-id="'+order.id+'"','outline mini');
       return '<div class="row flux-order-actions">'+ticket+
         (order.origin==='whatsapp'?'<span class="pill" title="Pedido criado pelo atendente de WhatsApp">via WhatsApp</span>':'')+
+        (order.origin==='simulador'?'<span class="pill" title="Pedido criado na simulação do atendente">simulação</span>':'')+
+        (order.demo?'<span class="pill" title="Dado fictício de demonstração — remova em Configurações > Dados de demonstração">demo</span>':'')+
         (order.rating?'<span class="pill" title="Avaliação do cliente">★ '+order.rating+'</span>':'')+
         (receipt?'<span class="pill">Pago · '+paymentNames[receipt.method]+'</span>':
           order.status==='cancelled'?'':button('Registrar pagamento','order-payment','data-id="'+order.id+'"','outline mini'))+
