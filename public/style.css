@@ -340,6 +340,13 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .nav-toggle{display:flex;align-items:center;gap:.6rem;background:none;border:1px solid #ffffff22;border-radius:8px;color:#dfb994;padding:.4rem .55rem;font-size:.78rem;font-weight:700;cursor:pointer;width:100%}
 .nav-toggle:hover{background:#4a3226;color:#faead3}
 .nav-toggle-icon{font-size:1rem;line-height:1}
+.nav-parent{font-weight:800}
+.nav-chevron{width:13px;height:13px;margin-left:auto;flex:none;opacity:.7;transition:transform .22s ease}
+.admin-nav-group.open>.nav-parent .nav-chevron{transform:rotate(90deg)}
+.admin-nav-group.has-active>.nav-parent{color:#ffb16e}
+.nav-children{display:grid;grid-template-rows:0fr;transition:grid-template-rows .24s ease}
+.nav-children-inner{overflow:hidden;min-height:0;display:grid;gap:.24rem}
+.admin-nav-group.open>.nav-children{grid-template-rows:1fr}
 @media(min-width:741px){
   .admin-nav{top:64px;max-height:calc(100dvh - 72px);overflow:auto;padding:.35rem;gap:.25rem;scrollbar-width:thin}
   .admin-nav-group{gap:.05rem}
@@ -347,14 +354,22 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
   .admin-nav .button{padding:.22rem .5rem;font-size:.75rem;line-height:1.25;gap:.4rem;white-space:nowrap}
   .admin-nav .nav-icon{width:15px;height:15px}
   .nav-toggle{padding:.22rem .5rem;font-size:.68rem}
+  .nav-children-inner{margin-left:.72rem;padding-left:.5rem;border-left:1px solid #ffffff1f;gap:.05rem}
   .admin-layout.nav-collapsed{grid-template-columns:auto minmax(0,1fr)}
   .admin-layout.nav-collapsed .admin-nav{width:56px;overflow:hidden}
   .admin-layout.nav-collapsed .admin-nav .nav-label,.admin-layout.nav-collapsed .admin-nav-group p{display:none}
   .admin-layout.nav-collapsed .admin-nav .button,.admin-layout.nav-collapsed .nav-toggle{justify-content:center}
   .admin-layout.nav-collapsed .nav-toggle-icon{transform:scaleX(-1)}
+  .admin-layout.nav-collapsed .nav-children,.admin-layout.nav-collapsed .nav-chevron{display:none}
+  .admin-layout.nav-collapsed .admin-nav-group{gap:0}
 }
 @media(max-width:740px){
   .nav-toggle{display:none}
+  .admin-nav-group{display:contents}
+  .nav-children{display:none}
+  .admin-nav-group.open>.nav-children{display:contents}
+  .nav-children-inner{display:contents}
+  .nav-chevron{width:11px;height:11px;margin-left:.1rem}
 }
 
 /* Catálogo central */
