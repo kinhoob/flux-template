@@ -419,9 +419,11 @@ function orderCard(o) {
   const waiting = mins<1 ? 'agora' : mins<60 ? mins+' min' : Math.floor(mins/60)+'h'+String(mins%60).padStart(2,'0');
   const aging = o.status==='delivered' || o.status==='cancelled' ? '' :
     '<span class="order-aging '+(mins>target?'alert':mins>target/2?'warn':'ok')+'" title="Tempo de espera · meta de '+target+' min">'+(mins<1?waiting:'há '+waiting)+'</span>';
+  const originTag = o.origin==='whatsapp' ? '<span class="order-origin wa" title="Pedido criado pela IA no WhatsApp">via whatsapp</span>' :
+    o.origin==='simulador' ? '<span class="order-origin sim" title="Pedido de teste criado pelo simulador">simulação</span>' : '';
   return '<article class="panel admin-order" data-oid="'+o.id+'"><div class="row bar"><div><span class="order-number">#'+o.id+
     ' · <time datetime="'+attr(o.created.replace(' ','T')+'Z')+'">'+dateLabel(o.created)+'</time>'+aging+'</span><h3>'+where+'</h3></div>'+
-    '<span class="pill '+o.status+'">'+statuses[o.status]+'</span></div>'+
+    '<div class="order-flags"><span class="pill '+o.status+'">'+statuses[o.status]+'</span>'+originTag+'</div></div>'+
     '<div class="admin-order-items">'+lines(o.items)+'</div>'+
     '<details class="admin-order-details"><summary>Detalhes</summary>'+
     '<p class="subtle">'+channels[o.channel]+' · '+escape(o.customer)+'</p>'+
