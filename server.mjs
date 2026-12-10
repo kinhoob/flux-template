@@ -690,9 +690,10 @@ async function waMenuContext(unit) {
   for (const i of items) { if (!byCat.has(i.category)) byCat.set(i.category,[]); byCat.get(i.category).push('#'+i.id+' '+i.name+' '+waMoney(i.price)); }
   return [...byCat].map(([c,lines])=>c+': '+lines.join(' | ')).join('\n') || '(cardápio vazio)';
 }
+const waConvPhone = conv => conv.phone==='simulador' ? '5581999990000' : conv.phone;
 async function waCustomerContext(unit, conv) {
   const cust = conv.customer_id ? await sql('SELECT * FROM customers WHERE id=?').get(conv.customer_id)
-    : await sql('SELECT * FROM customers WHERE unit=? AND phone=?').get(unit.id, conv.phone);
+    : await sql('SELECT * FROM customers WHERE unit=? AND phone=?').get(unit.id, waConvPhone(conv));
   if (!cust) return 'Cliente novo, sem cadastro ainda.';
   const p = await panelSettings();
   const spent = (await sql("SELECT COALESCE(SUM(total),0) AS s FROM orders WHERE customer_id=? AND status='delivered'").get(cust.id)).s;
@@ -742,17 +743,16 @@ async function waAskAI(unit, conv, s) {
 async function waAction(unit, conv, a, s) {
   if (!a || typeof a!=='object') return null;
   try {
-    const simPhone = '5581999990000';
   if (a.type==='create_order') {
       const items = Array.isArray(a.items)?a.items.slice(0,20).map(i=>({id:integer(i.id,1,1e9),quantity:integer(i.quantity,1,30)})):[];
       const order = await createOrder({
         channel: a.channel==='delivery'?'delivery':'counter', unit: unit.id,
         customer: clean(a.customer,80) || conv.name || 'Cliente WhatsApp', address: clean(a.address,300),
-        phone: conv.phone==='simulador' ? simPhone : conv.phone, items, paymentPreference: clean(a.payment,20) || undefined,
+        phone: waConvPhone(conv), items, paymentPreference: clean(a.payment,20) || undefined,
         coupon: clean(a.coupon,40) || undefined, redeem: a.redeem!==undefined ? integer(a.redeem,0,100000000) : 0, notes: clean(a.notes,500)
       }, unit.id);
       await sql("UPDATE orders SET origin=?, demo=? WHERE id=?").run(conv.phone==='simulador'?'simulador':'whatsapp', conv.phone==='simulador'?1:0, order.id);
-      const cust = await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id, conv.phone);
+      const cust = await sql('SELECT id FROM customers WHERE unit=? AND phone=?').get(unit.id, waConvPhone(conv));
       if (cust) await sql('UPDATE wa_conversations SET customer_id=? WHERE id=?').run(cust.id, conv.id);
       let note = 'Pedido #'+order.id+' anotado: '+waMoney(order.total)+(order.channel==='delivery'?' (com entrega)':' (retirada)')+'.';
       if (order.discount) note += ' Desconto aplicado: -'+waMoney(order.discount)+'.';
@@ -761,7 +761,7 @@ async function waAction(unit, conv, a, s) {
       return out;
     }
     if (a.type==='check_status') {
-      const open = await sql('SELECT * FROM orders WHERE unit=? AND phone=? ORDER BY id DESC LIMIT 1').get(unit.id, conv.phone);
+      const open = await sql('SELECT * FROM orders WHERE unit=? AND phone=? ORDER BY id DESC LIMIT 1').get(unit.id, waConvPhone(conv));
       if (!open) return ['Não achei nenhum pedido seu por aqui.'];
       return ['Seu pedido #'+open.id+' ('+waMoney(open.total)+') está '+(waStatusLabel[open.status]||open.status)+'.'];
     }
@@ -773,7 +773,7 @@ async function waAction(unit, conv, a, s) {
       const party = integer(a.party,1,40);
       const customer = clean(a.customer,80) || conv.name || 'Cliente WhatsApp';
       await sql("INSERT INTO reservations (unit,customer,phone,party,starts,notes) VALUES (?,?,?,?,?,'Reserva feita pelo WhatsApp')")
-        .run(unit.id,customer,conv.phone==='simulador' ? simPhone : conv.phone,party,starts);
+        .run(unit.id,customer,waConvPhone(conv),party,starts);
       return ['Reservei pra '+party+(party===1?' pessoa':' pessoas')+' no dia '+day.split('-').reverse().join('/')+' às '+time+', no nome '+customer+'. Qualquer imprevisto, é só avisar por aqui.'];
     }
     if (a.type==='handoff') {
