@@ -419,3 +419,7 @@ dialog:has([data-form=checkout]) form{margin-top:1rem}
 .wa-reply input[name=text]{flex:1}
 .wa-reply .error{margin:0}
 code{background:#00000040;border-radius:4px;padding:.1rem .35rem}
+.order-flags{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;justify-content:flex-end}
+.order-origin{display:inline-block;padding:.14rem .5rem;border-radius:999px;font-size:.7rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.order-origin.wa{background:#d8f3e2;color:#127a43}
+.order-origin.sim{background:#ece7dd;color:#575045}
